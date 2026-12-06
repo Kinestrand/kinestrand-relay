@@ -291,7 +291,9 @@ class ChatTest(unittest.TestCase):
         from unittest.mock import patch
 
         token = '123456:' + 'A' * 35
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, 'ROOT', Path(directory)), \
+                patch.object(server, 'registry_path', return_value=self.reg_file):
+            server.init_db()
             cfg = Path(directory) / 'cfg.json'
             with patch.dict(os.environ, {'KINESTRAND_RELAY_CONFIG': str(cfg)}), \
                     patch.object(server, 'telegram_api', return_value={'username': 'demo_bot'}) as api:

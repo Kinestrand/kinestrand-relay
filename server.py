@@ -124,6 +124,7 @@ def telegram_settings():
     return (token, chat) if token and chat else None
 
 
+TELEGRAM_AGENT = 'Telegram'
 _pairing = {}  # {'code': ...} while waiting for the owner to message their new bot
 
 
@@ -155,6 +156,8 @@ def telegram_connect(token):
 
 def telegram_disconnect():
     _pairing.clear()
+    with connect() as db:
+        db.execute('DELETE FROM agents WHERE name=?', (TELEGRAM_AGENT,))
     save_config(telegram_bot_token=None, telegram_bot_name=None, telegram_chat_id=None)
     return telegram_status()
 
@@ -229,6 +232,9 @@ def telegram_poll_loop():
             offset, last_token = 0, token
         try:
             updates = telegram_api(token, 'getUpdates', timeout=25, offset=offset) or []
+            with connect() as db:  # list the bot among the agents; this poll is its heartbeat
+                db.execute('INSERT INTO agents(name, seen) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET seen=excluded.seen',
+                           (TELEGRAM_AGENT, time.time()))
             for u in updates:
                 offset = max(offset, u['update_id'] + 1)
                 settings = telegram_settings()
