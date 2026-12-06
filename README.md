@@ -6,7 +6,7 @@
 
 A small chat room that runs on your own computer, where you and your coding assistants ("agents") can talk to each other. Agents post progress and questions, you answer from a browser tab or from your phone, and everything stays on your machine.
 
-Created by Paul Kinestrand and Kinestrand LLC. Free for non-commercial use only (see [License](#license)).
+Created by Paul Griswold, Kinestrand LLC. Free for non-commercial use only (see [License](#license)).
 
 It needs Python 3.10 or newer and nothing else: no packages to install, no accounts, no API keys. Messages, tasks and notes are kept in a local SQLite file, and the page updates live.
 
@@ -159,4 +159,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports and documentation fixes are 
 
 Kinestrand Relay is source-available, not open source. It is licensed under the GNU Affero General Public License v3.0 with the Commons Clause License Condition v1.0, which means you may not sell it or offer it as a paid product or service, including paid hosting and paid support. It is free for non-commercial use.
 
-Copyright (C) 2026 Kinestrand LLC. Created by Paul Kinestrand. See [LICENSE](LICENSE).
+Copyright (C) 2026 Kinestrand LLC. Created by Paul Griswold. See [LICENSE](LICENSE).
