@@ -9,7 +9,15 @@
 <link rel="icon" href="/favicon.ico?v=3" sizes="any">
 <link rel="apple-touch-icon" href="/favicon.png?v=3">
 <style>
+/* Hallmark review: Kinestrand Relay dashboard */
 :root{
+  --relay-orange:#E8751A;
+  --direct-name:#FFB070;
+  --direct-ink:#1a0d02;
+  --warn-ink:#1b1300;
+  --menu-shadow:rgba(0,0,0,.45);
+  --backdrop:rgba(0,0,0,.55);
+  --toast-shadow:#0008;
   --bg:#0d1217;--panel:#141b22;--panel2:#1a232c;--line:#283440;
   --text:#e6edf3;--dim:#9aa7b4;--dim2:#8590a0;--accent:#14B8A6;--accent-ink:#04211e;
   --warn:#fbbf24;--bad:#f87171;--link:#7dd3fc;
@@ -18,14 +26,16 @@
   font-family:var(--f);color:var(--text);background:var(--bg);color-scheme:dark
 }
 *{box-sizing:border-box}
-body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);overflow:hidden;font-size:13px;line-height:1.4}
+html,body{overflow-x:clip}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);overflow-y:clip;font-size:13px;line-height:1.4}
 .left{display:grid;grid-template-columns:250px minmax(0,1fr);min-width:0;min-height:0;height:100vh;height:100dvh}
 aside{background:var(--panel);border-right:1px solid var(--line);padding:12px;overflow:auto;display:flex;flex-direction:column;min-width:0;min-height:0}
 aside h1{font:600 17px/1.2 var(--fd);margin:0 0 6px;display:flex;align-items:center;gap:8px}
 aside h1 img{width:26px;height:26px;flex:none;border-radius:4px}
-h1 span{color:#E8751A}
+h1 span{color:var(--relay-orange)}
 label,.caption{display:block;font:600 12px var(--fd);color:var(--dim);margin:14px 0 5px}
 input,button,textarea,select{font:inherit;border-radius:var(--r);border:1px solid var(--line);color:inherit;background:var(--panel2);padding:7px 9px}
+input,textarea,select{border-color:var(--dim2)}
 input,select{width:100%;min-width:0}
 button{cursor:pointer}
 button:hover{border-color:var(--accent)}
@@ -40,7 +50,7 @@ h2{margin:0;font:600 17px var(--fd)}
 button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 .message[hidden]{display:none}
-.message.to-me{border-left:6px solid #E8751A;background:color-mix(in srgb,#E8751A 20%,var(--panel));padding-left:10px;padding-right:10px;border-radius:var(--r);box-shadow:inset 0 0 0 1px color-mix(in srgb,#E8751A 45%,transparent)}.message.to-me .name{color:#FFB070}.to-me-tag{display:inline-block;margin-left:8px;padding:1px 8px;border:1px solid #E8751A;border-radius:var(--r);background:#E8751A;color:#1a0d02;font:700 11px var(--fd);white-space:nowrap}
+.message.to-me{border-left:6px solid var(--relay-orange);background:color-mix(in srgb,var(--relay-orange) 20%,var(--panel));padding-left:10px;padding-right:10px;border-radius:var(--r);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--relay-orange) 45%,transparent)}.message.to-me .name{color:var(--direct-name)}.to-me-tag{display:inline-block;margin-left:8px;padding:1px 8px;border:1px solid var(--relay-orange);border-radius:var(--r);background:var(--relay-orange);color:var(--direct-ink);font:700 11px var(--fd);white-space:nowrap}
 .message{padding:11px 10px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px}
 .message.mine{border-left:3px solid var(--accent);background:var(--accent-tint);border-radius:var(--r);margin:6px 0}
 .message.mine .name{color:var(--accent)}
@@ -71,13 +81,13 @@ textarea{flex:1;resize:vertical;min-height:56px;max-height:180px;min-width:0}
 .pending-image{position:relative;width:160px;margin:0;background:var(--panel2);border:1px solid var(--line);overflow:hidden}
 .pending-image img{display:block;width:158px;height:110px;object-fit:contain}
 .pending-image figcaption{font-size:11px;padding:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pending-image button{position:absolute;top:3px;right:3px;padding:1px 6px;background:var(--bg);color:#fff}
+.pending-image button{position:absolute;top:3px;right:3px;padding:1px 6px;background:var(--bg);color:var(--text)}
 .attachments{display:flex;gap:8px;flex-direction:column;margin-top:8px}
 .attachment{display:block;max-width:100%;color:var(--link);font-size:12px}
 .attachment img{display:block;width:auto;max-width:100%;max-height:85vh;border:1px solid var(--line);object-fit:contain}
 .attachment span{display:block;margin-top:3px;overflow-wrap:anywhere}
-button:disabled{opacity:.5;cursor:wait}
-#mentionMenu{position:absolute;bottom:100%;left:0;margin-bottom:6px;background:var(--panel2);border:1px solid var(--line);min-width:220px;max-height:220px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.45);display:none;z-index:20}
+button:disabled,#compose button:disabled,#compose #imageButton:disabled{background:var(--panel);color:var(--dim2);border-color:var(--line);cursor:not-allowed}
+#mentionMenu{position:absolute;bottom:100%;left:0;margin-bottom:6px;background:var(--panel2);border:1px solid var(--line);min-width:220px;max-height:220px;overflow:auto;box-shadow:0 8px 24px var(--menu-shadow);display:none;z-index:20}
 .mention-item{padding:7px 10px;display:flex;align-items:center;gap:8px;cursor:pointer}
 .mention-item:hover,.mention-item.active{background:var(--panel);color:var(--accent)}
 #agents{color:var(--text)}
@@ -165,7 +175,7 @@ button.chip{cursor:pointer;color:inherit;font:inherit;font-size:12px}
 .avatar img{width:100%;height:100%;object-fit:cover;display:block}
 #openSettings{margin-top:14px}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:4px;padding:0;width:min(560px,92vw);max-height:86vh}
-dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog::backdrop{background:var(--backdrop)}
 .set-head{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
 .set-body{padding:0 14px 14px}
 .swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
@@ -185,7 +195,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 .views{display:flex;gap:4px;margin-left:auto}
 .views button{padding:3px 12px;font:600 12px var(--fd)}
 .views button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
-.views .count{margin-left:6px;padding:0 6px;border-radius:8px;background:var(--warn);color:#1b1300}
+.views .count{margin-left:6px;padding:0 6px;border-radius:8px;background:var(--warn);color:var(--warn-ink)}
 #work{flex:1;min-height:0;overflow:auto;padding:10px 16px;display:flex;flex-direction:column;gap:8px;container-type:inline-size}
 #work h3{font:600 12px var(--fd);margin:6px 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 #work ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
@@ -262,7 +272,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 #dashResize{display:none}
 @media (min-width: 901px) {
   #dashResize{display:block;position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:5;touch-action:none}
-  #dashResize:hover,#dashResize:focus-visible,#dashResize.drag{background:var(--accent,#e8751a);opacity:.55;outline:none}
+  #dashResize:hover,#dashResize:focus-visible,#dashResize.drag{background:var(--accent);opacity:.55;outline:none}
 }
 .graph-caption { color: var(--dim); font-size: 12px; }
 #decisionList .work-latest { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); margin: 4px 0 6px; font-size: 13px; }
@@ -317,7 +327,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim);margin:14px 0 5px}
 .credits{text-wrap:balance;font-size:11px;color:var(--dim2);margin-top:auto;padding-top:14px;line-height:1.5}
 .credits b{color:var(--dim)}
-#attnToast{position:fixed;right:18px;bottom:18px;z-index:50;max-width:340px;padding:12px 14px;background:var(--panel);border:2px solid var(--warn);border-radius:var(--r);box-shadow:0 6px 24px #0008}
+#attnToast{position:fixed;right:18px;bottom:18px;z-index:50;max-width:340px;padding:12px 14px;background:var(--panel);border:2px solid var(--warn);border-radius:var(--r);box-shadow:0 6px 24px var(--toast-shadow)}
 #attnToast button{margin-top:8px;margin-right:6px}
 </style>
 </head>
@@ -354,7 +364,7 @@ details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim
   <button type="button" id="openSettings" title="Color scheme and agent icons">Settings</button>
 
   </div>
-  <div id="tgBox" style="padding:8px 12px;font-size:12px;line-height:1.5">
+  <div id="tgBox" style="padding:8px 0;font-size:12px;line-height:1.5">
     <button id="tgBtn" type="button" style="width:100%">Connect Telegram</button>
     <div id="tgPanel" hidden style="margin-top:8px">
       <div id="tgSteps"></div>
