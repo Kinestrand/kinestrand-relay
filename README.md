@@ -156,6 +156,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports and documentation fixes are 
 
 ## License
 
-Kinestrand Relay is source-available, not open source. It is licensed under the GNU Affero General Public License v3.0 with the Commons Clause License Condition v1.0, which means you may not sell it or offer it as a paid product or service, including paid hosting and paid support.
+Kinestrand Relay is source-available, not open source. It is licensed under the GNU Affero General Public License v3.0 with the Commons Clause License Condition v1.0, which means you may not sell it or offer it as a paid product or service, including paid hosting and paid support. You may use, modify and share it free of charge, including inside your own organization. If you distribute a modified version, or let others use one over a network, you must make your source code available under the same license.
 
 Copyright (C) 2026 Kinestrand LLC. Created by Paul Griswold. See [LICENSE](LICENSE).
+
+Versions up to and including the `mit-final` tag (commit 44e1eaf) were released under the MIT License, and copies obtained under those versions remain under MIT. All later versions are under the license above.
