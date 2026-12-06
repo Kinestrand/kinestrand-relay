@@ -1104,7 +1104,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('Content-Length', str(len(body)))
                 self.send_header('X-Content-Type-Options', 'nosniff')
                 self.send_header('Content-Security-Policy', 'sandbox')
-                self.send_header('Cache-Control', 'public, max-age=86400')
+                self.send_header('Cache-Control', 'no-cache')  # a cached old icon made the tab keep the previous logo
                 self.end_headers()
                 self.wfile.write(body)
             elif url.path == '/api/config':

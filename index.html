@@ -5,9 +5,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kinestrand Relay</title>
-<link rel="icon" type="image/png" sizes="256x256" href="/favicon.png?v=2">
-<link rel="icon" href="/favicon.ico?v=2" sizes="any">
-<link rel="apple-touch-icon" href="/favicon.png?v=2">
+<link rel="icon" type="image/png" sizes="256x256" href="/favicon.png?v=3">
+<link rel="icon" href="/favicon.ico?v=3" sizes="any">
+<link rel="apple-touch-icon" href="/favicon.png?v=3">
 <style>
 :root{
   --bg:#0d1217;--panel:#141b22;--panel2:#1a232c;--line:#283440;
@@ -258,6 +258,12 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 .panel > details[open] > summary, .dash-body section > details[open] > summary { margin-bottom: 6px; }
 .room-controls { margin-bottom: 12px; }
 @media (max-width: 600px) { aside small { display: none; } }
+#dashboard{position:relative}
+#dashResize{display:none}
+@media (min-width: 901px) {
+  #dashResize{display:block;position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:5;touch-action:none}
+  #dashResize:hover,#dashResize:focus-visible,#dashResize.drag{background:var(--accent,#e8751a);opacity:.55;outline:none}
+}
 .graph-caption { color: var(--dim); font-size: 12px; }
 #decisionList .work-latest { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); margin: 4px 0 6px; font-size: 13px; }
 .review-thread { background: var(--accent); color: var(--accent-ink); font-weight: 600; border: 0; }
@@ -423,6 +429,7 @@ details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim
 </main>
 </div>
 <section id="dashboard" aria-label="Project and agent dashboard">
+  <div id="dashResize" role="separator" aria-orientation="vertical" aria-label="Resize the Who is doing what panel" tabindex="0" title="Drag to resize"></div>
   <header class="dash-head">
     <h2 title="Built from the messages loaded in this room and each agent's heartbeat. Agent names can be shared by more than one session.">Who is doing what</h2>
     <div class="clock"><span id="dashClock"></span><div class="clock-sub"><small id="dashDate"></small><small id="dashStamp"></small></div></div>
@@ -2327,6 +2334,34 @@ async function loadServerConfig() {
     }
   } catch {}
 }
+
+// Drag (or arrow-key) the divider to resize the "Who is doing what" column; the width is remembered.
+(() => {
+  const bar = $('dashResize'), wide = matchMedia('(min-width: 901px)');
+  const clamp = w => Math.max(285, Math.min(w, innerWidth - 480));
+  const apply = w => { document.body.style.gridTemplateColumns = wide.matches && w ? 'minmax(0,1fr) ' + clamp(w) + 'px' : ''; };
+  const saved = () => Number(localStorage.getItem('kinestrand-relay-dash-width')) || 0;
+  const save = w => localStorage.setItem('kinestrand-relay-dash-width', String(Math.round(clamp(w))));
+  apply(saved());
+  wide.onchange = () => apply(saved());
+  addEventListener('resize', () => apply(saved()));
+  bar.onpointerdown = e => {
+    e.preventDefault(); bar.setPointerCapture(e.pointerId); bar.classList.add('drag');
+    document.body.style.userSelect = 'none';
+  };
+  bar.onpointermove = e => { if (bar.hasPointerCapture(e.pointerId)) apply(innerWidth - e.clientX); };
+  bar.onpointerup = e => {
+    bar.classList.remove('drag'); document.body.style.userSelect = '';
+    save(innerWidth - e.clientX); apply(saved());
+  };
+  bar.ondblclick = () => { localStorage.removeItem('kinestrand-relay-dash-width'); apply(0); };
+  bar.onkeydown = e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const now = $('dashboard').getBoundingClientRect().width + (e.key === 'ArrowLeft' ? 40 : -40);
+    save(now); apply(saved());
+  };
+})();
 
 // Telegram: paste a BotFather token, then send the shown code to the bot once. The hub links the chat itself.
 let tgTimer = 0;
