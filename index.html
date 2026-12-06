@@ -40,7 +40,7 @@ h2{margin:0;font:600 17px var(--fd)}
 button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 .message[hidden]{display:none}
-.message.to-me{border-left:3px solid var(--link);background:color-mix(in srgb,var(--link) 7%,var(--panel));padding-left:10px;padding-right:10px;border-radius:var(--r)}.to-me-tag{display:inline-block;margin-left:8px;padding:0 7px;border:1px solid var(--link);border-radius:var(--r);color:var(--link);font:600 11px var(--fd);white-space:nowrap}
+.message.to-me{border-left:6px solid #E8751A;background:color-mix(in srgb,#E8751A 20%,var(--panel));padding-left:10px;padding-right:10px;border-radius:var(--r);box-shadow:inset 0 0 0 1px color-mix(in srgb,#E8751A 45%,transparent)}.message.to-me .name{color:#FFB070}.to-me-tag{display:inline-block;margin-left:8px;padding:1px 8px;border:1px solid #E8751A;border-radius:var(--r);background:#E8751A;color:#1a0d02;font:700 11px var(--fd);white-space:nowrap}
 .message{padding:11px 10px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px}
 .message.mine{border-left:3px solid var(--accent);background:var(--accent-tint);border-radius:var(--r);margin:6px 0}
 .message.mine .name{color:var(--accent)}
