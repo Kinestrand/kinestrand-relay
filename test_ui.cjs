@@ -161,6 +161,7 @@ test('focused chat includes only the project, legacy posts, viewer DMs and expli
     project, crossProject: String(ui.crossesProject({recipient, agent, text}, 'owner')),
   }}));
   Object.assign(ui, {workThread: 0, workItems: [], activeProject: {slug: 'studio'},
+    isAgentHidden: () => false, isRemovedProject: () => false,
     document: {querySelectorAll: () => rows}, $: () => ({value: 'active'}), cursor: 999});
   ui.applyMessageFilters();
   assert.deepEqual(rows.map(row => !row.hidden), samples.map(sample => sample[4]));

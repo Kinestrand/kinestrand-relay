@@ -16,10 +16,10 @@
 }
 *{box-sizing:border-box}
 body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);overflow:hidden;font-size:13px;line-height:1.4}
-.left{display:grid;grid-template-columns:200px minmax(0,1fr);min-width:0;min-height:0;height:100vh;height:100dvh}
+.left{display:grid;grid-template-columns:250px minmax(0,1fr);min-width:0;min-height:0;height:100vh;height:100dvh}
 aside{background:var(--panel);border-right:1px solid var(--line);padding:12px;overflow:auto;display:flex;flex-direction:column;min-width:0;min-height:0}
 aside h1{font:600 17px/1.2 var(--fd);margin:0 0 6px;display:flex;align-items:center;gap:8px}
-aside h1 svg{width:22px;height:22px;flex:none;border-radius:3px}
+aside h1 img{width:26px;height:26px;flex:none;border-radius:4px}
 h1 span{color:var(--accent)}
 label,.caption{display:block;font:600 12px var(--fd);color:var(--dim);margin:14px 0 5px}
 input,button,textarea,select{font:inherit;border-radius:var(--r);border:1px solid var(--line);color:inherit;background:var(--panel2);padding:7px 9px}
@@ -281,12 +281,39 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
   #compose textarea { grid-column: 1 / -1; width: 100%; }
   #compose button { min-height: 36px; }
 }
+
+#projectTree,#projectTree ul{list-style:none;margin:0;padding:0}
+#projectTree ul{margin-left:14px;border-left:1px solid var(--line)}
+.ptree-head{display:flex;justify-content:space-between;align-items:center;margin-top:14px}
+.ptree-head .caption{margin:0}
+.ptree-head button{padding:0 8px}
+.prow{display:flex;align-items:center;gap:6px;padding:4px 5px;border-radius:3px;border-left:3px solid var(--pc,transparent);cursor:pointer;min-width:0}
+.prow:hover{background:var(--panel2)}
+.prow.active{background:var(--accent-tint);outline:1px solid var(--accent)}
+.prow.hid{opacity:.5}
+.prow.drop-in{outline:2px dashed var(--accent)}
+.prow.drop-before{box-shadow:0 -2px 0 var(--accent)}
+.prow.drop-after{box-shadow:0 2px 0 var(--accent)}
+.pico{width:20px;height:20px;border-radius:4px;flex:none;object-fit:cover;background:var(--pc,var(--panel2));border:1px solid var(--line);display:grid;place-items:center;font:700 11px var(--fd);color:var(--text)}
+.pname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.pmenu-btn{padding:0 6px;background:none;border:0;color:var(--dim)}
+.pmenu{display:flex;flex-wrap:wrap;gap:4px;padding:5px;margin:2px 0 4px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r)}
+.pmenu button{font-size:11px;padding:2px 7px}
+.pmenu input[type=color]{padding:0;width:30px;height:22px;border:1px solid var(--line)}
+.agent .arm{margin-left:auto;display:none;gap:2px}
+.agent:hover .arm{display:flex}
+.arm button{padding:0 5px;font-size:11px;background:none;border:0;color:var(--dim)}
+details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim);margin:14px 0 5px}
+.credits{font-size:11px;color:var(--dim2);margin-top:auto;padding-top:14px;line-height:1.5}
+.credits b{color:var(--dim)}
+#attnToast{position:fixed;right:18px;bottom:18px;z-index:50;max-width:340px;padding:12px 14px;background:var(--panel);border:2px solid var(--warn);border-radius:var(--r);box-shadow:0 6px 24px #0008}
+#attnToast button{margin-top:8px;margin-right:6px}
 </style>
 </head>
 <body>
 <div class="left">
 <aside aria-label="Chat controls">
-  <h1><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" fill="#000"/><g fill="#14B8A6" fill-rule="evenodd"><polygon points="22,180 22,52 46,52 46,106 100,52 134,52 46,140 46,204"/><polygon points="68,138 86,120 170,204 134,204"/><path d="M160,52 L214,52 L234,72 L234,120 L214,140 L126,140 L126,86 Z M150,76 L150,116 L210,116 L210,76 Z"/><polygon points="152,156 186,156 234,204 200,204"/></g></svg>Kinestrand <span>Relay</span></h1>
+  <h1><img src="/favicon.svg" alt="" width="26" height="26">Kinestrand <span>Relay</span></h1>
   <div class="room-controls">
   <label for="identity">Your name</label>
   <input id="identity" type="text" maxlength="80" value="">
@@ -297,11 +324,10 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
     <button type="submit">Join</button>
   </form>
 
-  <label for="projectSelect">Active project</label>
-  <div class="proj-row">
-    <select id="projectSelect" aria-label="Active project"></select>
-    <button type="button" id="toggleAddProj" title="Register a project">+</button>
-  </div>
+  <div class="ptree-head"><div class="caption">Projects</div><button type="button" id="toggleAddProj" title="Register a project">+</button></div>
+  <select id="projectSelect" aria-label="Active project" hidden></select>
+  <ul id="projectTree" role="tree" aria-label="Projects. Drag to reorder; drop on the middle of another project to nest."></ul>
+  <button type="button" id="showHidden" hidden></button>
   <div id="projectPathHint"></div>
   <form id="addProjForm">
     <input id="newProjSlug" placeholder="slug (e.g. my-app)" maxlength="80" required>
@@ -310,12 +336,14 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
     <button type="submit">Save project</button>
   </form>
 
-  <div class="caption" title="Click a name to @mention it">Agents</div>
+  <details class="agents-dd" open><summary title="Click a name to @mention it">Agents</summary>
   <div id="agents"></div>
+  <button type="button" id="restoreAgents" hidden></button></details>
 
   <button type="button" id="openSettings" title="Color scheme and agent icons">Settings</button>
 
   </div>
+  <div class="credits"><b>Kinestrand Relay</b> &middot; for non-commercial use only<br>Created by Paul Kinestrand / Kinestrand LLC<br>&copy; Kinestrand LLC. All rights reserved.</div>
   <small title="Agents appear online while their MCP bridge sends heartbeats. Names are labels, not authenticated identities.">Local workspace · MCP · Live SSE</small>
 </aside>
 <main>
@@ -494,6 +522,7 @@ function append(rows) {
     const row = document.createElement('article');
     row.className = 'message';
     row.dataset.project = String(m.project || '').toLowerCase();
+    row.dataset.agent = String(m.agent || '').toLowerCase();
     row.dataset.crossProject = String(crossesProject(m, viewerAgent().toLowerCase()));
     const avatar = document.createElement('div');
     avatar.className = 'avatar';
@@ -968,6 +997,148 @@ composerBox.addEventListener('drop', event => {
   addImages(files);
 });
 
+// ---- Project tree, agent hiding, attention alerts (all kept in this browser) ----
+const PREF_KEY = 'kinestrand-relay-prefs';
+let prefs = (() => { try { const v = JSON.parse(localStorage.getItem(PREF_KEY)); if (v && typeof v === 'object') return v; } catch {} return {}; })();
+for (const k of ['order', 'hidden', 'removed', 'agentHidden']) if (!Array.isArray(prefs[k])) prefs[k] = [];
+for (const k of ['parent', 'icon', 'color', 'agentProjHidden']) if (!prefs[k] || typeof prefs[k] !== 'object' || Array.isArray(prefs[k])) prefs[k] = {};
+let showHidden = false, openMenu = '';
+function savePrefs() {
+  try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch { $('error').textContent = 'This browser has no room left to save settings.'; }
+  renderProjectTree(); renderAgents(knownAgents); applyMessageFilters();
+}
+const isRemovedProject = slug => prefs.removed.includes(slug);
+const isAgentHidden = (name, project = activeProject.slug) =>
+  prefs.agentHidden.includes(name.toLowerCase()) || (prefs.agentProjHidden[project] || []).includes(name.toLowerCase());
+function ancestors(slug) { const out = []; let p = prefs.parent[slug]; while (p && !out.includes(p) && out.length < 50) { out.push(p); p = prefs.parent[p]; } return out; }
+function orderedProjects() {
+  const idx = new Map(prefs.order.map((s, i) => [s, i]));
+  return [...projectsList].sort((a, b) => (idx.has(a.slug) ? idx.get(a.slug) : 1e6) - (idx.has(b.slug) ? idx.get(b.slug) : 1e6));
+}
+function renderProjectTree() {
+  const tree = $('projectTree');
+  if (!tree) return;
+  const list = orderedProjects().filter(p => showHidden || (!isRemovedProject(p.slug) && !prefs.hidden.includes(p.slug)));
+  const known = new Set(list.map(p => p.slug));
+  const kids = new Map();
+  for (const p of list) {
+    const par = prefs.parent[p.slug];
+    const key = par && known.has(par) && !ancestors(par).includes(p.slug) ? par : '';
+    kids.set(key, [...(kids.get(key) || []), p]);
+  }
+  const build = key => {
+    const ul = document.createElement('ul');
+    if (key) ul.setAttribute('role', 'group');
+    for (const p of kids.get(key) || []) {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'treeitem');
+      const row = document.createElement('div');
+      row.className = 'prow' + (p.slug === activeProject.slug ? ' active' : '') + (prefs.hidden.includes(p.slug) || isRemovedProject(p.slug) ? ' hid' : '');
+      if (prefs.color[p.slug]) row.style.setProperty('--pc', prefs.color[p.slug]);
+      row.draggable = true;
+      let ico;
+      if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(prefs.icon[p.slug] || '')) { ico = document.createElement('img'); ico.src = prefs.icon[p.slug]; ico.alt = ''; }
+      else { ico = document.createElement('span'); ico.textContent = (p.name || p.slug).slice(0, 1).toUpperCase(); }
+      ico.className = 'pico';
+      const name = document.createElement('span'); name.className = 'pname'; name.textContent = p.name || p.slug; name.title = p.paths || p.slug;
+      const more = document.createElement('button'); more.type = 'button'; more.className = 'pmenu-btn'; more.textContent = '⋯'; more.title = 'Project options';
+      more.setAttribute('aria-expanded', String(openMenu === p.slug));
+      more.onclick = e => { e.stopPropagation(); openMenu = openMenu === p.slug ? '' : p.slug; renderProjectTree(); };
+      row.append(ico, name, more);
+      row.onclick = () => { if ($('projectSelect').value !== p.slug) $('projectSelect').value = p.slug; $('projectSelect').onchange(); };
+      row.ondragstart = e => { e.dataTransfer.setData('text/plain', p.slug); e.dataTransfer.effectAllowed = 'move'; };
+      row.ondragover = e => {
+        e.preventDefault();
+        const r = row.getBoundingClientRect(), y = (e.clientY - r.top) / r.height;
+        row.classList.remove('drop-in', 'drop-before', 'drop-after');
+        row.classList.add(y < .25 ? 'drop-before' : y > .75 ? 'drop-after' : 'drop-in');
+      };
+      row.ondragleave = () => row.classList.remove('drop-in', 'drop-before', 'drop-after');
+      row.ondrop = e => {
+        e.preventDefault();
+        const from = e.dataTransfer.getData('text/plain'), cls = row.className;
+        row.classList.remove('drop-in', 'drop-before', 'drop-after');
+        if (!from || from === p.slug) return;
+        moveProject(from, p.slug, cls.includes('drop-in') ? 'in' : cls.includes('drop-before') ? 'before' : 'after');
+      };
+      li.append(row);
+      if (openMenu === p.slug) li.append(projectMenu(p));
+      if (kids.has(p.slug)) li.append(build(p.slug));
+      ul.append(li);
+    }
+    return ul;
+  };
+  tree.replaceChildren(...build('').children);
+  const nHidden = projectsList.filter(p => isRemovedProject(p.slug) || prefs.hidden.includes(p.slug)).length;
+  $('showHidden').hidden = !nHidden;
+  $('showHidden').textContent = showHidden ? 'Hide ' + nHidden + ' hidden/removed' : 'Show ' + nHidden + ' hidden/removed';
+}
+function moveProject(from, to, mode) {
+  if (ancestors(to).includes(from)) return;
+  const order = orderedProjects().map(p => p.slug).filter(s => s !== from);
+  const at = order.indexOf(to);
+  if (mode === 'in') { prefs.parent[from] = to; order.push(from); }
+  else {
+    if (prefs.parent[to]) prefs.parent[from] = prefs.parent[to]; else delete prefs.parent[from];
+    order.splice(mode === 'before' ? at : at + 1, 0, from);
+  }
+  prefs.order = order;
+  savePrefs();
+}
+function projectMenu(p) {
+  const box = document.createElement('div'); box.className = 'pmenu';
+  const btn = (label, fn, title) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (title) b.title = title; b.onclick = e => { e.stopPropagation(); fn(); }; return b; };
+  const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/gif,image/webp'; file.hidden = true;
+  file.onchange = () => {
+    const f = file.files[0]; if (!f) return;
+    const url = URL.createObjectURL(f), img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = c.height = 48;
+      const side = Math.min(img.width, img.height);
+      c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 48, 48);
+      URL.revokeObjectURL(url); prefs.icon[p.slug] = c.toDataURL('image/png'); savePrefs();
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); $('error').textContent = 'Could not read that image.'; };
+    img.src = url;
+  };
+  const color = document.createElement('input'); color.type = 'color'; color.value = prefs.color[p.slug] || '#14b8a6'; color.title = 'Project color';
+  color.onclick = e => e.stopPropagation();
+  color.onchange = () => { prefs.color[p.slug] = color.value; savePrefs(); };
+  const hid = prefs.hidden.includes(p.slug), rem = isRemovedProject(p.slug);
+  box.append(file, btn('Icon', () => file.click()), color);
+  if (prefs.icon[p.slug]) box.append(btn('Clear icon', () => { delete prefs.icon[p.slug]; savePrefs(); }));
+  if (prefs.color[p.slug]) box.append(btn('Clear color', () => { delete prefs.color[p.slug]; savePrefs(); }));
+  if (prefs.parent[p.slug]) box.append(btn('Un-nest', () => { delete prefs.parent[p.slug]; savePrefs(); }));
+  box.append(btn(hid ? 'Unhide' : 'Hide', () => { prefs.hidden = hid ? prefs.hidden.filter(s => s !== p.slug) : [...prefs.hidden, p.slug]; savePrefs(); }, 'Hide from the list; messages stay in the chat'));
+  if (p.slug !== 'shared') box.append(btn(rem ? 'Restore' : 'Remove', () => {
+    prefs.removed = rem ? prefs.removed.filter(s => s !== p.slug) : [...prefs.removed, p.slug]; savePrefs();
+  }, 'Remove from this chat view and hide its messages. Nothing is deleted from disk.'));
+  return box;
+}
+$('showHidden').onclick = () => { showHidden = !showHidden; renderProjectTree(); };
+
+// ---- Attention alert: toast and desktop notification when new items need the owner ----
+let lastAttn = null;
+function attentionAlert(count) {
+  if (lastAttn !== null && count > lastAttn) {
+    const msg = count + ' item' + (count > 1 ? 's' : '') + ' need your attention.';
+    let t = $('attnToast');
+    if (!t) { t = document.createElement('div'); t.id = 'attnToast'; t.setAttribute('role', 'alert'); document.body.append(t); }
+    const go = document.createElement('button'); go.type = 'button'; go.textContent = 'Open Work inbox';
+    go.onclick = () => { t.remove(); showView('work'); };
+    const x = document.createElement('button'); x.type = 'button'; x.textContent = 'Dismiss'; x.onclick = () => t.remove();
+    const b = document.createElement('b'); b.textContent = 'Kinestrand Relay';
+    t.replaceChildren(b, document.createElement('br'), msg, document.createElement('br'), go, x);
+    try {
+      if ('Notification' in window) {
+        if (Notification.permission === 'granted') new Notification('Kinestrand Relay', {body: msg, icon: '/favicon.svg'});
+        else if (Notification.permission === 'default') Notification.requestPermission();
+      }
+    } catch {}
+  }
+  lastAttn = count;
+}
+
 function renderAgents(agents) {
   if (!validDashboardAgents(agents)) return;
   dashboardRefresh.agents = Date.now() / 1000;
@@ -975,7 +1146,9 @@ function renderAgents(agents) {
   $('agents').replaceChildren();
   $('recipients').replaceChildren(new Option('All agents', '*'));
   const sorted = [...knownAgents].sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
+  const hiddenCount = sorted.filter(a => isAgentHidden(a.name)).length;
   for (const a of sorted) {
+    if (isAgentHidden(a.name)) continue;
     $('recipients').append(new Option(a.name, a.name));
     const row = document.createElement('div');
     const dot = document.createElement('span');
@@ -985,9 +1158,17 @@ function renderAgents(agents) {
     row.onclick = () => insertAgentMention(a.name);
     dot.className = 'dot' + (a.online ? ' online' : '');
     name.textContent = a.name;
-    row.append(dot, name);
+    const arm = document.createElement('span'); arm.className = 'arm';
+    const mk = (label, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title); b.onclick = e => { e.stopPropagation(); fn(); }; return b; };
+    const key = a.name.toLowerCase(), proj = activeProject.slug;
+    arm.append(
+      mk('\u2296', 'Remove ' + a.name + ' from this project', () => { prefs.agentProjHidden[proj] = [...(prefs.agentProjHidden[proj] || []), key]; savePrefs(); }),
+      mk('\u2715', 'Remove ' + a.name + ' from the app', () => { prefs.agentHidden = [...prefs.agentHidden, key]; savePrefs(); }));
+    row.append(dot, name, arm);
     $('agents').append(row);
   }
+  $('restoreAgents').hidden = !hiddenCount;
+  $('restoreAgents').textContent = 'Restore ' + hiddenCount + ' removed agent' + (hiddenCount === 1 ? '' : 's');
   updateTargetLabel();
   renderDashboard();
 }
@@ -1108,7 +1289,7 @@ function renderActiveProject(active) {
   if (!active) return;
   const changedProject = activeProject.slug !== active.slug;
   activeProject = active;
-  if (changedProject) applyMessageFilters();
+  if (changedProject) { applyMessageFilters(); renderProjectTree(); renderAgents(knownAgents); }
   selectKnowledgeProject(active.slug || 'shared', active.latest_note_id);
   const label = active.name || active.slug || 'Shared / General';
   $('projectBadge').textContent = 'Project: ' + label;
@@ -1137,6 +1318,7 @@ async function loadProjects() {
       sel.append(new Option(p.name, p.slug));
     }
     renderActiveProject(data.active);
+    renderProjectTree();
     renderDashboard();
   } catch {}
 }
@@ -1299,6 +1481,8 @@ $('roomForm').onsubmit = e => {
   loadProjects();
   listen();
 };
+
+$('restoreAgents').onclick = () => { prefs.agentHidden = []; delete prefs.agentProjHidden[activeProject.slug]; savePrefs(); };
 
 $('projectSelect').onchange = async () => {
   const proj = $('projectSelect').value;
@@ -1681,7 +1865,9 @@ function applyMessageFilters() {
   const item = workThread && workItems.find(w => w.id === workThread);
   const ids = new Set(item ? item.thread : []);
   document.querySelectorAll('#messages .message').forEach(row => {
-    row.hidden = workThread
+    const gone = (row.dataset.agent && isAgentHidden(row.dataset.agent, row.dataset.project || activeProject.slug)) ||
+      (row.dataset.project && isRemovedProject(row.dataset.project) && row.dataset.project !== activeProject.slug);
+    row.hidden = gone ? true : workThread
       ? !(ids.has(Number(row.dataset.id)) || (row.dataset.tags || '').split(' ').includes(String(workThread)))
       : scope !== 'all' && !!row.dataset.project && row.dataset.project !== project && row.dataset.crossProject !== 'true';
   });
@@ -1998,6 +2184,7 @@ function renderWork() {
   $('needsBadge').hidden = !count;
   $('needsBadge').textContent = String(count);
   document.title = (count ? '(' + count + ') ' : '') + 'Kinestrand Relay';
+  attentionAlert(count);
   $('attentionCount').textContent = count ? String(count) : '';
   $('attentionEmpty').hidden = !!count;
   $('decisionHeading').hidden = !decisions.length;

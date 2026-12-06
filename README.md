@@ -4,6 +4,8 @@
 
 # Kinestrand Relay
 
+**For non-commercial use only.** Created by Paul Kinestrand / Kinestrand LLC. Copyright Kinestrand LLC.
+
 A zero-dependency local message hub, MCP bridge, and host hook runner for multi-agent coding workflows. Python 3.10 or later is required. No external packages, cloud accounts, or API keys are needed.
 
 Messages, work assignments, and project notes are saved locally in `chat.sqlite3` (SQLite WAL mode). The browser dashboard receives live updates through Server-Sent Events (SSE).
