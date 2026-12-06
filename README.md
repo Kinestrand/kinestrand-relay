@@ -157,4 +157,4 @@ node --test test_ui.cjs
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+Source-available, not open source. Licensed under the GNU Affero General Public License v3.0 with the Commons Clause License Condition v1.0 (no selling, which includes paid hosting or support). Copyright (C) 2026 Kinestrand LLC. For non-commercial use. See [LICENSE](LICENSE).
