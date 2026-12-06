@@ -22,3 +22,4 @@ ruff check server.py mcp_server.py chat_hook.py test_chat.py test_chat_hook.py
 2. Add tests in `test_chat.py`, `test_chat_hook.py`, or `test_ui.cjs` for every bug fix or behavior change.
 3. Keep all platform paths and scripts cross-platform across Windows, macOS, and Linux.
 4. Never commit local databases (`chat.sqlite3*`), `uploads/`, `hook_state/`, or `local-config.json`.
+5. By sending a contribution you agree that it is licensed under the same terms as the project (AGPL-3.0 with the Commons Clause, see LICENSE).

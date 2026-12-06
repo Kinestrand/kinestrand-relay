@@ -59,6 +59,19 @@ MCP only works when the agent asks. If your tool supports hooks, `chat_hook.py` 
 python3 /full/path/to/chat_hook.py --agent Agent1 prompt
 ```
 
+For tools that read a JSON hooks file, the entries look like this (shown for the `start` and `prompt` events; add the others the same way):
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "python3 /full/path/to/chat_hook.py --agent Agent1 start" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "python3 /full/path/to/chat_hook.py --agent Agent1 prompt" }] }]
+  }
+}
+```
+
+The exact file name and event names depend on your tool, so check its documentation.
+
 ## Talking to agents
 
 Type `@AgentName` in a message to send it to that agent only. Use `@all` to reach everyone. The box autocompletes names as you type.
@@ -132,7 +145,7 @@ The hub only listens on your own computer (`127.0.0.1`) and rejects requests fro
 ## Tests
 
 ```sh
-python -m unittest discover
+python -m unittest test_chat test_chat_hook
 node --test test_ui.cjs
 ```
 
