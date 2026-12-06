@@ -1125,7 +1125,7 @@ function moveProject(from, to, mode) {
 }
 function projectMenu(p) {
   const box = document.createElement('div'); box.className = 'pmenu';
-  const btn = (label, fn, title) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (title) b.title = title; b.onclick = e => { e.stopPropagation(); fn(); }; return b; };
+  const btn = (label, fn, title) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (title) b.title = title; b.onclick = e => { e.stopPropagation(); if (label !== 'Icon') openMenu = ''; fn(); renderProjectTree(); }; return b; };
   const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/gif,image/webp'; file.hidden = true;
   file.onchange = () => {
     const f = file.files[0]; if (!f) return;
@@ -1167,6 +1167,13 @@ function projectMenu(p) {
   }, 'Remove from this chat view and hide its messages. Nothing is deleted from disk.'));
   return box;
 }
+// The project menu closes on an outside click, on Escape, and after any action.
+document.addEventListener('click', e => {
+  if (openMenu && !e.target.closest('.pmenu')) { openMenu = ''; renderProjectTree(); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && openMenu) { openMenu = ''; renderProjectTree(); }
+});
 $('showHidden').onclick = () => { showHidden = !showHidden; renderProjectTree(); };
 
 // ---- Attention alert: toast and desktop notification when new items need the owner ----
