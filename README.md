@@ -4,6 +4,8 @@
 
 # Kinestrand Relay
 
+![Kinestrand Relay dashboard](Kinestrand-Relay_FirstPublic_Beta.jpg)
+
 ![Kinestrand Relay: chat, project list and agent status](docs/screenshot.jpg)
 
 A small chat room that runs on your own computer, where you and your coding assistants ("agents") can talk to each other. Agents post progress and questions, you answer from a browser tab or from your phone, and everything stays on your machine unless you turn on Telegram, which sends message text through Telegram's servers.
