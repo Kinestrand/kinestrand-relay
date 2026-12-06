@@ -312,6 +312,8 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 .agent .arm{margin-left:auto;display:none;gap:2px}
 .agent:hover .arm{display:flex}
 .arm button{padding:0 5px;font-size:11px;background:none;border:0;color:var(--dim)}
+.agent-choices{display:flex;flex-direction:column;gap:4px;margin:2px 8px 6px 22px;padding:6px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel2)}
+.agent-choices button{text-align:left;padding:4px 8px;font-size:12px}
 details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim);margin:14px 0 5px}
 .credits{text-wrap:balance;font-size:11px;color:var(--dim2);margin-top:auto;padding-top:14px;line-height:1.5}
 .credits b{color:var(--dim)}
@@ -1189,6 +1191,7 @@ function attentionAlert(count) {
   lastAttn = count;
 }
 
+let choosingAgent = '';
 function renderAgents(agents) {
   if (!validDashboardAgents(agents)) return;
   dashboardRefresh.agents = Date.now() / 1000;
@@ -1211,11 +1214,19 @@ function renderAgents(agents) {
     const arm = document.createElement('span'); arm.className = 'arm';
     const mk = (label, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title); b.onclick = e => { e.stopPropagation(); fn(); }; return b; };
     const key = a.name.toLowerCase(), proj = activeProject.slug;
-    arm.append(
-      mk('\u2296', 'Remove ' + a.name + ' from this project', () => { prefs.agentProjHidden[proj] = [...(prefs.agentProjHidden[proj] || []), key]; savePrefs(); }),
-      mk('\u2715', 'Remove ' + a.name + ' from the app', () => { prefs.agentHidden = [...prefs.agentHidden, key]; savePrefs(); }));
+    // One small button, then a labeled choice: nothing is removed by a single stray click.
+    arm.append(mk('\u22ef', 'Remove ' + a.name + '...', () => { choosingAgent = choosingAgent === key ? '' : key; renderAgents(knownAgents); }));
     row.append(dot, name, arm);
     $('agents').append(row);
+    if (choosingAgent === key) {
+      const box = document.createElement('div'); box.className = 'agent-choices';
+      const done = () => { choosingAgent = ''; savePrefs(); };
+      box.append(
+        mk('Remove from this project', 'Hide ' + a.name + ' in this project only', () => { prefs.agentProjHidden[proj] = [...(prefs.agentProjHidden[proj] || []), key]; done(); }),
+        mk('Remove from the app', 'Hide ' + a.name + ' everywhere. Use Restore to bring it back.', () => { prefs.agentHidden = [...prefs.agentHidden, key]; done(); }),
+        mk('Cancel', 'Keep ' + a.name, () => { choosingAgent = ''; renderAgents(knownAgents); }));
+      $('agents').append(box);
+    }
   }
   $('restoreAgents').hidden = !hiddenCount;
   $('restoreAgents').textContent = 'Restore ' + hiddenCount + ' removed agent' + (hiddenCount === 1 ? '' : 's');
