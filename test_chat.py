@@ -403,15 +403,12 @@ class ChatTest(unittest.TestCase):
             self.assertIn('<svg', response.read().decode('utf-8'))
         cfg = self.call('/api/config')
         self.assertEqual(cfg['name'], 'Kinestrand Relay')
-        self.assertFalse(cfg['codex_icons'])
+        self.assertNotIn('codex_icons', cfg)
         with self.assertRaises(HTTPError) as failure:
             self.call('/api/icons/generate', {'what': 'blue triangle'})
-        self.assertEqual(failure.exception.code, 403)
+        self.assertEqual(failure.exception.code, 400)  # the endpoint is gone
 
     def test_owner_single_quote_escaping_and_long_owner_state(self):
-        import server
-        from unittest.mock import patch
-
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ('server.py', 'index.html'):
@@ -442,8 +439,6 @@ class ChatTest(unittest.TestCase):
             finally:
                 process.terminate()
                 process.communicate(timeout=5)
-        with patch.dict(os.environ, {'APPDATA': ''}, clear=False):
-            self.assertIsInstance(server.find_codex(), str)
 
     def test_host_header_bearer_token_and_validation_order(self):
         with self.assertRaises(HTTPError) as failure:

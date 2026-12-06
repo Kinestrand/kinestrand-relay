@@ -10,12 +10,9 @@ import json
 import os
 import re
 import secrets
-import shutil
 import socket
 import sqlite3
 import struct
-import subprocess
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -100,14 +97,6 @@ def load_token():
         raw = load_config().get('token', '')
         token = raw.strip() if isinstance(raw, str) else ''
     return token
-
-
-def codex_icons_enabled():
-    """Whether optional Codex CLI icon generation is enabled."""
-    env = os.environ.get('KINESTRAND_RELAY_ALLOW_CODEX_ICONS', '').strip().lower()
-    if env:
-        return env in ('1', 'true', 'yes')
-    return load_config().get('allow_codex_icons') is True
 
 
 OWNER_LABEL = load_owner()
@@ -273,91 +262,6 @@ WORK_VARIES_RE = re.compile(
     r'\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z\b|[+-]\d{2}:?\d{2}\b)?)?\b'
     r'|\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?(?:\s+[ecmp][ds]?t\b)?'
     r'|(?<![\w.])@[a-z][\w.-]*|\(\d+\s*/\s*\d+\)', re.I)
-
-
-# Agent icons from the signed-in Codex CLI: no API key is
-# read, stored or billed; the picture comes out of whoever's ChatGPT plan Codex is signed in to.
-ICON_LOCK = threading.Lock()  # One picture at a time for the whole hub.
-ICON_PROMPT = ('Use your image generation tool once. Do not write code or files, and do not run commands. '
-               'Create exactly one square image: a chat avatar icon. Theme: {what}. One subject, centered, filling most '
-               'of the frame, bold simple shapes that stay readable at 32 pixels. No text, no watermark, no border. '
-               'Flat solid background color that fills the whole square.')
-
-
-def find_codex():
-    here = Path.cwd().resolve()
-    root = ROOT.resolve()
-    names = ('codex.exe', 'codex.cmd') if os.name == 'nt' else ('codex',)
-    for name in names:
-        found = shutil.which(name)
-        if found:
-            parent = Path(found).resolve().parent
-            if parent not in (here, root):  # never a codex sitting in the hub's or cwd's folder
-                return found
-    if os.name == 'nt':
-        appdata = os.environ.get('APPDATA', '').strip()
-        if appdata:
-            npm = Path(appdata) / 'npm' / 'codex.cmd'
-            if npm.is_file() and npm.resolve().parent not in (here, root):
-                return str(npm)
-    return ''
-
-
-def run_codex(codex, args, text, cwd, timeout):
-    # User text goes through stdin only; the arguments are fixed. API keys are dropped so Codex can only use its sign-in.
-    env = {k: v for k, v in os.environ.items() if k.upper() not in ('OPENAI_API_KEY', 'CODEX_API_KEY')}
-    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-    proc = subprocess.Popen([codex, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            cwd=cwd, env=env, creationflags=flags)
-    try:
-        out, _ = proc.communicate(text.encode('utf-8'), timeout=timeout)
-        return proc.returncode == 0, out.decode('utf-8', 'replace')
-    except subprocess.TimeoutExpired:
-        if os.name == 'nt':  # a .cmd starts cmd, node and codex: end the whole tree
-            subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True, creationflags=flags)
-        proc.kill()
-        proc.communicate()
-        return False, ''
-
-
-def newest_icon(out, since):
-    found = re.search(r'"thread_id"\s*:\s*"([A-Za-z0-9_-]+)"', out)
-    if not found:
-        return None
-    # Only this run's folder, so another Codex session's picture is never taken.
-    folder = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'generated_images' / found.group(1)
-    if not folder.is_dir():
-        return None
-    pictures = [f for f in folder.iterdir() if f.suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp')
-                and 0 < f.stat().st_size <= 8 * 1024 * 1024 and f.stat().st_mtime >= since]
-    return max(pictures, key=lambda f: f.stat().st_mtime) if pictures else None
-
-
-def generate_icon(what):
-    what = ' '.join(str(what or '').split())
-    if not 1 <= len(what) <= 300:
-        raise ValueError('Describe the icon in 1 to 300 characters')
-    codex = find_codex()
-    if not codex:
-        raise ValueError('Codex is not installed on this computer, so there is nothing to generate with. Use Choose image.')
-    if not ICON_LOCK.acquire(blocking=False):
-        raise ValueError('Another icon is being generated. Try again in a minute.')
-    try:
-        with tempfile.TemporaryDirectory(prefix='agent-chat-icon-') as work:
-            ok, out = run_codex(codex, ['login', 'status'], '', work, 30)
-            if not ok or 'using ChatGPT' not in out:
-                raise ValueError('Codex is not signed in with ChatGPT. Run "codex login" once, then try again.')
-            since = time.time() - 2
-            ok, out = run_codex(codex, ['exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
-                                        '--sandbox', 'read-only', '-c', 'features.shell_tool=false', '-'],
-                                ICON_PROMPT.format(what=what), work, 300)
-        picture = newest_icon(out, since)
-        if not picture:
-            raise ValueError('ChatGPT did not return an image. Check your plan limit and update Codex.')
-        kind = {'.png': 'png', '.webp': 'webp'}.get(picture.suffix.lower(), 'jpeg')
-        return 'data:image/' + kind + ';base64,' + base64.b64encode(picture.read_bytes()).decode('ascii')
-    finally:
-        ICON_LOCK.release()
 
 
 class FastThreadingHTTPServer(ThreadingHTTPServer):
@@ -1111,7 +1015,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({
                     'name': 'Kinestrand Relay',
                     'owner': OWNER_LABEL,
-                    'codex_icons': bool(codex_icons_enabled() and find_codex()),
                 })
             elif url.path.startswith('/uploads/'):
                 ident = url.path.removeprefix('/uploads/')
@@ -1300,11 +1203,6 @@ class Handler(BaseHTTPRequestHandler):
                 result = edit_work(data)
                 bump_state()
                 return self.reply(result)
-
-            if path == '/api/icons/generate':
-                if not codex_icons_enabled():
-                    return self.reply({'error': 'Codex icon generation is disabled'}, 403)
-                return self.reply({'image': generate_icon(data.get('what'))})
 
             if path == '/api/projects':
                 raw_slug = data.get('slug', '')
