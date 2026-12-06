@@ -1164,7 +1164,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({'error': 'Unauthorized'}, 401, close=True)
         path = urlparse(self.path).path
         valid_paths = {
-            '/api/uploads', '/api/knowledge', '/api/work', '/api/icons/generate',
+            '/api/uploads', '/api/knowledge', '/api/work',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
             '/api/projects/merge',
         }

@@ -406,7 +406,7 @@ class ChatTest(unittest.TestCase):
         self.assertNotIn('codex_icons', cfg)
         with self.assertRaises(HTTPError) as failure:
             self.call('/api/icons/generate', {'what': 'blue triangle'})
-        self.assertEqual(failure.exception.code, 400)  # the endpoint is gone
+        self.assertEqual(failure.exception.code, 404)
 
     def test_owner_single_quote_escaping_and_long_owner_state(self):
         with tempfile.TemporaryDirectory() as directory:
