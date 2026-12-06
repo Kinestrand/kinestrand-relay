@@ -762,6 +762,12 @@ function renderDashboard() {
     chip.setAttribute('aria-pressed', String(stateFilter === state));
     chip.onclick = () => {
       stateFilter = stateFilter === state ? '' : state;
+      if (stateFilter && projectFilter) {  // the chip counts every project, so the list must too
+        projectFilter = '';
+        sessionStorage.setItem('agent-chat-project-filter', '');
+        $('chatSelectedProject').hidden = true;
+        $('chatScope').value = 'active';
+      }
       $('agentDashboard').closest('details').open = true;
       sessionStorage.setItem('agent-chat-state-filter', stateFilter);
       renderDashboard();
@@ -1127,6 +1133,20 @@ function projectMenu(p) {
   if (prefs.icon[p.slug]) box.append(btn('Clear icon', () => { delete prefs.icon[p.slug]; savePrefs(); }));
   if (prefs.color[p.slug]) box.append(btn('Clear color', () => { delete prefs.color[p.slug]; savePrefs(); }));
   if (prefs.parent[p.slug]) box.append(btn('Un-nest', () => { delete prefs.parent[p.slug]; savePrefs(); }));
+  const others = projectsList.filter(o => o.slug !== p.slug);
+  if (p.slug !== 'shared' && others.length) {
+    const sel = document.createElement('select'); sel.title = 'Merge this project into another';
+    sel.append(new Option('Merge into…', ''));
+    for (const o of others) sel.append(new Option(o.name || o.slug, o.slug));
+    sel.onclick = e => e.stopPropagation();
+    sel.onchange = async () => {
+      const t = others.find(o => o.slug === sel.value); if (!t) return;
+      if (!confirm('Merge "' + (p.name || p.slug) + '" into "' + (t.name || t.slug) + '"? Its messages, notes and work move over, and this project is removed. This cannot be undone.')) { sel.value = ''; return; }
+      try { await postJSON('/api/projects/merge', {source: p.slug, target: t.slug}); await loadProjects(); }
+      catch (e) { $('error').textContent = e.message; }
+    };
+    box.append(sel);
+  }
   box.append(btn(hid ? 'Unhide' : 'Hide', () => { prefs.hidden = hid ? prefs.hidden.filter(s => s !== p.slug) : [...prefs.hidden, p.slug]; savePrefs(); }, 'Hide from the list; messages stay in the chat'));
   if (p.slug !== 'shared') box.append(btn(rem ? 'Restore' : 'Remove', () => {
     prefs.removed = rem ? prefs.removed.filter(s => s !== p.slug) : [...prefs.removed, p.slug]; savePrefs();

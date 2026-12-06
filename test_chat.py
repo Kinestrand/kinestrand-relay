@@ -308,6 +308,29 @@ class ChatTest(unittest.TestCase):
                 self.assertEqual(server.load_config()['telegram_chat_id'], '7')
                 self.assertFalse(server.telegram_disconnect()['connected'])
 
+    def test_merging_projects_moves_everything_and_keeps_old_slug_working(self):
+        import server
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, 'ROOT', Path(directory)), \
+                patch.object(server, 'registry_path', return_value=self.reg_file):
+            server.init_db()
+            with server.connect() as db:
+                for slug in ('dup-a', 'dup-b'):
+                    db.execute('INSERT INTO projects(slug, name, paths, updated) VALUES(?,?,?,0)', (slug, slug, 'C:/x'))
+                db.execute("INSERT INTO messages(room, agent, text, created, recipient, project) VALUES('general','A','hi',0,'*','dup-b')")
+                db.execute("INSERT INTO room_state(room, project, updated_by, updated) VALUES('general','dup-b','',0)")
+            with self.assertRaises(ValueError):
+                server.merge_projects('dup-a', 'dup-a')
+            with self.assertRaises(ValueError):
+                server.merge_projects('shared', 'dup-a')
+            server.merge_projects('dup-b', 'dup-a')
+            with server.connect() as db:
+                self.assertEqual(db.execute('SELECT project FROM messages').fetchone()[0], 'dup-a')
+                self.assertEqual(db.execute('SELECT project FROM room_state').fetchone()[0], 'dup-a')
+                self.assertIsNone(db.execute("SELECT 1 FROM projects WHERE slug='dup-b'").fetchone())
+                self.assertEqual(server.merged_slug(db, 'DUP-B'), 'dup-a')
+
     def test_legacy_work_projects_come_from_recorded_sources(self):
         import server
         from unittest.mock import patch

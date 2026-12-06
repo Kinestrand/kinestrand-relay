@@ -403,6 +403,7 @@ def init_db():
                 title TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL
             );
             CREATE INDEX IF NOT EXISTS notes_by_project ON project_notes(project, id);
+            CREATE TABLE IF NOT EXISTS project_merges(old TEXT PRIMARY KEY COLLATE NOCASE, target TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS room_state(
                 room TEXT PRIMARY KEY,
                 project TEXT DEFAULT 'shared',
@@ -601,7 +602,10 @@ def sync_registry_projects(db, force=False):
         if not force and _registry_mtime == mtime:
             return
         now = time.time()
+        merged = {r[0].lower() for r in db.execute('SELECT old FROM project_merges')}
         for slug, name, paths in parse_registry_projects(path):
+            if slug.lower() in merged:  # merged away: don't let the registry bring it back
+                continue
             db.execute(
                 """
                 INSERT INTO projects(slug, name, paths, updated) VALUES(?, ?, ?, ?)
@@ -610,6 +614,37 @@ def sync_registry_projects(db, force=False):
                 (slug, name, paths, now),
             )
         _registry_mtime = mtime
+
+
+def merged_slug(db, slug):
+    """Follow merges so agents still using an old project slug land in the surviving project."""
+    for _ in range(10):
+        row = db.execute('SELECT target FROM project_merges WHERE old=?', (slug,)).fetchone()
+        if not row:
+            break
+        slug = row[0]
+    return slug
+
+
+def merge_projects(source, target):
+    """Move everything from project `source` into `target`, then retire `source`."""
+    with connect() as db:
+        rows = [db.execute('SELECT slug FROM projects WHERE lower(slug)=lower(?)', (s,)).fetchone() for s in (source, target)]
+        if not all(rows):
+            raise ValueError('Both projects must exist')
+        src, dst = rows[0]['slug'], rows[1]['slug']
+        if src.lower() == dst.lower():
+            raise ValueError('Pick two different projects')
+        if src.lower() == 'shared':
+            raise ValueError('The shared project cannot be merged away')
+        for table in ('messages', 'project_notes', 'work'):
+            db.execute(f'UPDATE {table} SET project=? WHERE lower(project)=lower(?)', (dst, src))
+        db.execute('UPDATE room_state SET project=? WHERE lower(project)=lower(?)', (dst, src))
+        db.execute('UPDATE project_merges SET target=? WHERE lower(target)=lower(?)', (dst, src))
+        db.execute('INSERT OR REPLACE INTO project_merges(old, target) VALUES(?, ?)', (src, dst))
+        db.execute('DELETE FROM projects WHERE lower(slug)=lower(?)', (src,))
+    bump_state()
+    return {'merged': src, 'into': dst}
 
 
 def list_projects_data(db, room):
@@ -736,7 +771,7 @@ def note_field(data, key, maximum):
 
 
 def note_project(db, project):
-    row = db.execute('SELECT slug FROM projects WHERE slug=? COLLATE NOCASE', (project,)).fetchone()
+    row = db.execute('SELECT slug FROM projects WHERE slug=? COLLATE NOCASE', (merged_slug(db, project),)).fetchone()
     if row is None:
         raise ValueError('Choose a registered project')
     return row['slug']
@@ -1222,6 +1257,7 @@ class Handler(BaseHTTPRequestHandler):
         valid_paths = {
             '/api/uploads', '/api/knowledge', '/api/work', '/api/icons/generate',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
+            '/api/projects/merge',
         }
         if path not in valid_paths:
             return self.reply({'error': 'Not found'}, 404)
@@ -1245,6 +1281,11 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == '/api/knowledge':
                 return self.reply(publish_note(data), 201)
+
+            if path == '/api/projects/merge':
+                if not isinstance(data.get('source'), str) or not isinstance(data.get('target'), str):
+                    raise ValueError('source and target project slugs required')
+                return self.reply(merge_projects(data['source'].strip(), data['target'].strip()))
 
             if path == '/api/telegram':
                 return self.reply(telegram_disconnect() if data.get('disconnect') else telegram_connect(data.get('token')))
@@ -1337,7 +1378,7 @@ class Handler(BaseHTTPRequestHandler):
                         explicit_project = ''
                     if not isinstance(explicit_project, str) or len(explicit_project) > 80:
                         raise ValueError('Project must be a string up to 80 characters')
-                    project = explicit_project.strip()
+                    project = merged_slug(db, explicit_project.strip())
                     if not project:
                         project = active_project_for_room(db, room)['slug']
                     cur = db.execute(
