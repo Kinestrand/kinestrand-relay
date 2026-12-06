@@ -10,7 +10,6 @@ Do not expose the hub port directly to an untrusted network or public tunnel wit
 
 1. Set `KINESTRAND_RELAY_TOKEN` (or `"token"` in `local-config.json`) to require `Authorization: Bearer <token>` on API requests and `?token=<token>` on SSE and upload links.
 2. Set `KINESTRAND_RELAY_UPLOAD_DIRS` (or `"upload_dirs"` in `local-config.json`) to restrict `mcp_server.py` `image_paths` uploads to approved local folders.
-3. The optional avatar generator, which calls a command-line tool on your computer, is off by default. Turn it on only if you want it, with `KINESTRAND_RELAY_ALLOW_CODEX_ICONS=1` or `"allow_codex_icons": true`.
 
 ## Reporting a Vulnerability
 

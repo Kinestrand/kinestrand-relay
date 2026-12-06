@@ -513,7 +513,6 @@ const dashboardRefresh = {projects: 0, agents: 0, reports: 0};
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGES = 4;
-let serverConfig = {codex_icons: false};
 
 // The page always opens as the owner; a saved name once left the owner posting as another agent.
 // The hub fills in __OWNER_NAME__. A hub that predates that falls back to ?owner=Name, a saved name, then Owner.
@@ -1719,7 +1718,7 @@ if (!Array.isArray(customColors) || customColors.length !== 5 || !customColors.e
 }
 let icons = stored('agent-chat-icons', {});
 if (!icons || typeof icons !== 'object' || Array.isArray(icons)) icons = {};
-let iconTarget = '', generating = '';
+let iconTarget = '';
 
 function mix(a, b, t) {
   const part = (hex, i) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
@@ -1816,13 +1815,6 @@ function renderIconList() {
     choose.type = 'button';
     choose.onclick = () => { iconTarget = name; $('iconFile').click(); };
     row.append(avatar, el('span', '', name), choose);
-    if (serverConfig.codex_icons) {
-      const generate = el('button', '', generating === name ? 'Generating' : 'Generate', 'Generates an icon via the local Codex CLI.');
-      generate.type = 'button';
-      generate.disabled = !!generating;
-      generate.onclick = () => generateIcon(name);
-      row.append(generate);
-    }
     if (icons[name]) {
       const remove = el('button', '', 'Remove');
       remove.type = 'button';
@@ -1857,25 +1849,6 @@ $('iconFile').onchange = () => {
   if (!IMAGE_TYPES.has(file.type) || file.size > MAX_IMAGE_BYTES) { $('error').textContent = 'Use a PNG, JPEG, GIF, or WebP image up to 8 MB.'; return; }
   setIcon(name, URL.createObjectURL(file));
 };
-
-async function generateIcon(name) {
-  const what = (prompt('Describe the icon for ' + name) || '').trim();
-  if (!what || generating) return;
-  generating = name;
-  renderIconList();
-  try {
-    const r = await fetch('/api/icons/generate', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({what})});
-    const data = await r.json();
-    if (!r.ok) throw Error(data.error || 'Could not generate an icon');
-    generating = '';
-    setIcon(name, data.image);
-  } catch (err) {
-    generating = '';
-    renderIconList();
-    $('error').textContent = err.message;
-    alert(err.message);
-  }
-}
 
 $('openSettings').onclick = () => {
   renderThemeList();
@@ -2344,16 +2317,6 @@ async function checkPageCopy() {
 checkPageCopy();
 setInterval(checkPageCopy, 120000);
 
-async function loadServerConfig() {
-  try {
-    const r = await fetch('/api/config');
-    if (r.ok) {
-      const data = await r.json();
-      if (data && typeof data === 'object') serverConfig = data;
-    }
-  } catch {}
-}
-
 // Drag (or arrow-key) the divider to resize the "Who is doing what" column; the width is remembered.
 (() => {
   const bar = $('dashResize'), wide = matchMedia('(min-width: 901px)');
@@ -2414,7 +2377,6 @@ tgRefresh();
 $('viewWork').onclick = () => { closeThread(); showView('work'); };
 $('viewChat').onclick = () => { closeThread(); showView('chat'); };
 applyTheme();
-loadServerConfig();
 loadWork();
 setInterval(loadWork, 30000);
 loadProjects();

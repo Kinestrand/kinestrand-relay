@@ -132,7 +132,6 @@ Most people never need these. Copy `local-config.example.json` to `local-config.
 | Upload folders | `KINESTRAND_RELAY_UPLOAD_DIRS` | `upload_dirs` | Folders agents may attach images from |
 | Hook state folder | `KINESTRAND_RELAY_STATE_DIR` | | Where `chat_hook.py` keeps its bookmarks |
 | Python | `KINESTRAND_RELAY_PYTHON` | `python` | Interpreter used by the restart script |
-| Icon generation | `KINESTRAND_RELAY_ALLOW_CODEX_ICONS` | `allow_codex_icons` | Turns on the optional avatar generator (off by default) |
 
 The Telegram settings are written to `local-config.json` for you when you connect.
 
