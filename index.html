@@ -543,8 +543,8 @@ function append(rows) {
     content.append(el('span', 'msg-id', '#' + m.id, 'Message number'), name, stamp);
     // A message addressed to the viewer, by recipient or by @name, gets its own look and a word, so color is not the only cue.
     const me = viewerAgent().toLowerCase(), from = String(m.agent || '').toLowerCase();
-    if (from === me) row.classList.add('mine');
-    if (me && from !== me && sentToViewer({recipient: String(m.recipient || '*'), text: String(m.text || '')})) {
+    if (viewerNames().includes(from)) row.classList.add('mine');
+    if (me && !viewerNames().includes(from) && sentToViewer({recipient: String(m.recipient || '*'), text: String(m.text || '')})) {
       row.classList.add('to-me');
       content.append(el('span', 'to-me-tag', 'To you', 'This message is addressed to you'));
     }
@@ -639,11 +639,17 @@ function viewerName() {
   return viewerLabel().toLowerCase();
 }
 
-function sentToViewer(report) {
+// The owner is addressed by the configured owner name or plain "Owner"; other viewers only by their own name.
+function viewerNames() {
   const me = viewerName();
-  if (report.recipient.split(',').some(name => name.trim().toLowerCase() === me)) return true;
-  const safe = me.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp('(^|[^A-Za-z0-9_.-])@' + safe + '(?![A-Za-z0-9_-])', 'i').test(report.text);
+  return me === OWNER.toLowerCase() || me === 'owner' ? [...new Set([me, OWNER.toLowerCase(), 'owner'])] : [me];
+}
+
+function sentToViewer(report) {
+  const names = viewerNames();
+  if (report.recipient.split(',').some(name => names.includes(name.trim().toLowerCase()))) return true;
+  const safe = names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return new RegExp('(^|[^A-Za-z0-9_.-])@(?:' + safe + ')(?![A-Za-z0-9_-])', 'i').test(report.text);
 }
 
 function rememberVisibleReport(message) {
