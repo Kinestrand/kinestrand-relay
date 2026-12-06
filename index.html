@@ -664,6 +664,11 @@ function sentToViewer(report) {
   return new RegExp('(^|[^A-Za-z0-9_.-])@(?:' + safe + ')(?![A-Za-z0-9_-])', 'i').test(report.text);
 }
 
+// A message to you only counts as Waiting when it asks something; status updates and FYIs do not.
+function asksViewer(text) {
+  return /\?/.test(text) || /\b(please (reply|answer|decide|confirm|approve|advise|choose)|need(s)? (your|an?) (answer|decision|approval|input|yes|ok|call)|your (call|decision|approval|yes|input|choice)\b|do you (want|confirm|approve)|should (i|we)|can you|could you|waiting (on|for) you|awaiting|reply needed)/i.test(text);
+}
+
 function rememberVisibleReport(message) {
   const report = {agent: String(message.agent || ''), project: String(message.project || 'shared').toLowerCase(),
     text: String(message.text || '').slice(0, 16000) || '[Image message]', created: Number(message.created) || 0,
@@ -687,7 +692,7 @@ function rememberVisibleReport(message) {
       const from = item.agent.toLowerCase();
       return !(toList.includes(from) || mentionMatches(from));
     });
-  } else if (sentToViewer(report)) {
+  } else if (sentToViewer(report) && asksViewer(report.text)) {
     waitingOnViewer.push(report);
     if (waitingOnViewer.length > 50) waitingOnViewer.shift();
   }

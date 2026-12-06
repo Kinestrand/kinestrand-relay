@@ -218,7 +218,10 @@ test('rememberVisibleReport clears waitingOnViewer only for addressed agent or #
   });
   vm.runInContext(block('function viewerNames(', '\n}'), ctx);
   vm.runInContext(block('function sentToViewer(', '\n}'), ctx);
+  vm.runInContext(block('function asksViewer(', '\n}'), ctx);
   vm.runInContext(block('function rememberVisibleReport(', '\n}'), ctx);
+  ctx.rememberVisibleReport({id: 90, agent: 'Codex', recipient: 'Owner', text: 'FYI: finished the build, nothing needed.'});
+  assert.strictEqual(ctx.waitingOnViewer.length, 0, 'a status update must not count as waiting on you');
   ctx.rememberVisibleReport({id: 1, agent: 'Codex', recipient: 'Owner', text: 'Question 1?'});
   ctx.rememberVisibleReport({id: 2, agent: 'PeerB', recipient: 'Owner', text: 'Question 2?'});
   assert.equal(ctx.waitingOnViewer.length, 2);
