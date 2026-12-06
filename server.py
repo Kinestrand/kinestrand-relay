@@ -18,6 +18,8 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
+import urllib.request
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -99,6 +101,41 @@ OWNER_LABEL = load_owner()
 OWNER_NAME = OWNER_LABEL.lower()
 API_TOKEN = load_token()
 ALIASES = load_aliases()
+
+
+def telegram_settings():
+    """Optional Telegram alert settings: env vars first, then local-config.json (git-ignored)."""
+    cfg = load_config()
+    token = os.environ.get('KINESTRAND_RELAY_TELEGRAM_TOKEN', '').strip() or str(cfg.get('telegram_bot_token', '')).strip()
+    chat = os.environ.get('KINESTRAND_RELAY_TELEGRAM_CHAT', '').strip() or str(cfg.get('telegram_chat_id', '')).strip()
+    return (token, chat) if token and chat else None
+
+
+_telegram_last = [0.0]
+
+
+def notify_owner(sender, recipient, text, project):
+    """Send the owner a Telegram message when someone else addresses them. Silent if unconfigured or on any failure."""
+    settings = telegram_settings()
+    if not settings or sender.lower() in (OWNER_NAME, 'owner'):
+        return
+    names = {OWNER_NAME, 'owner'}
+    to_owner = bool(names & {n.strip().lower() for n in recipient.split(',')}) or any(
+        f'@{n}' in text.lower() for n in names)
+    now = time.time()
+    if not to_owner or now - _telegram_last[0] < 5:  # at most one alert per 5 seconds
+        return
+    _telegram_last[0] = now
+    body = f'Kinestrand Relay: {sender} -> you ({project})\n{text[:500]}'
+
+    def send():
+        try:
+            data = urllib.parse.urlencode({'chat_id': settings[1], 'text': body}).encode()
+            urllib.request.urlopen(urllib.request.Request(
+                f'https://api.telegram.org/bot{settings[0]}/sendMessage', data=data), timeout=10).close()
+        except Exception:  # alerts must never break chat
+            pass
+    threading.Thread(target=send, daemon=True).start()
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_UPLOAD_BODY = 12 * 1024 * 1024
 UPLOAD_ID = re.compile(r'^[0-9a-f]{32}\.(?:png|jpg|gif|webp)$')
@@ -1206,6 +1243,7 @@ class Handler(BaseHTTPRequestHandler):
                         (name, time.time()),
                     )
                     should_bump = True
+                    notify_owner(name, recipient, text, project)
                 else:
                     prev = db.execute('SELECT seen FROM agents WHERE name=?', (name,)).fetchone()
                     was_offline = (prev is None) or (time.time() - prev['seen'] >= 35)

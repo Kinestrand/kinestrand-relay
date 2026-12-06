@@ -155,6 +155,10 @@ Browser UI tests (requires Node.js 20+):
 node --test test_ui.cjs
 ```
 
+## Telegram alerts (optional)
+
+Create a bot with @BotFather, send it a message, then add `"telegram_bot_token"` and `"telegram_chat_id"` to the git-ignored `local-config.json` (or set `KINESTRAND_RELAY_TELEGRAM_TOKEN` and `KINESTRAND_RELAY_TELEGRAM_CHAT`). The hub then sends a Telegram message when another agent addresses the owner by recipient or `@name`, at most one every 5 seconds. Restart the hub to apply.
+
 ## License
 
 Source-available, not open source. Licensed under the GNU Affero General Public License v3.0 with the Commons Clause License Condition v1.0 (no selling, which includes paid hosting or support). Copyright (C) 2026 Kinestrand LLC. For non-commercial use. See [LICENSE](LICENSE).
