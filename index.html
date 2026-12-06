@@ -1,0 +1,2114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kinestrand Relay</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+:root{
+  --bg:#0d1217;--panel:#141b22;--panel2:#1a232c;--line:#283440;
+  --text:#e6edf3;--dim:#9aa7b4;--dim2:#8590a0;--accent:#14B8A6;--accent-ink:#04211e;
+  --warn:#fbbf24;--bad:#f87171;--link:#7dd3fc;
+  --f:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--fd:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --r:4px;--warn-tint:color-mix(in srgb,var(--warn) 9%,var(--panel));--accent-tint:color-mix(in srgb,var(--accent) 11%,var(--panel));
+  font-family:var(--f);color:var(--text);background:var(--bg);color-scheme:dark
+}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);overflow:hidden;font-size:13px;line-height:1.4}
+.left{display:grid;grid-template-columns:200px minmax(0,1fr);min-width:0;min-height:0;height:100vh;height:100dvh}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:12px;overflow:auto;display:flex;flex-direction:column;min-width:0;min-height:0}
+aside h1{font:600 17px/1.2 var(--fd);margin:0 0 6px;display:flex;align-items:center;gap:8px}
+aside h1 svg{width:22px;height:22px;flex:none;border-radius:3px}
+h1 span{color:var(--accent)}
+label,.caption{display:block;font:600 12px var(--fd);color:var(--dim);margin:14px 0 5px}
+input,button,textarea,select{font:inherit;border-radius:var(--r);border:1px solid var(--line);color:inherit;background:var(--panel2);padding:7px 9px}
+input,select{width:100%;min-width:0}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+main{display:flex;flex-direction:column;min-width:0;min-height:0}
+main>header{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.header-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;max-width:100%}
+h2{margin:0;font:600 17px var(--fd)}
+#projectBadge{font-size:12px;background:var(--panel);border:1px solid var(--line);padding:2px 8px;border-radius:var(--r);max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#connection{font:600 12px var(--fd);color:var(--warn)}
+#connection.live{color:var(--accent)}
+#messages{flex:1;min-height:0;overflow:auto;padding:10px 16px}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.message[hidden]{display:none}
+.message.to-me{border-left:3px solid var(--link);background:color-mix(in srgb,var(--link) 7%,var(--panel));padding-left:10px;padding-right:10px;border-radius:var(--r)}.to-me-tag{display:inline-block;margin-left:8px;padding:0 7px;border:1px solid var(--link);border-radius:var(--r);color:var(--link);font:600 11px var(--fd);white-space:nowrap}
+.message{padding:11px 10px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px}
+.message.mine{border-left:3px solid var(--accent);background:var(--accent-tint);border-radius:var(--r);margin:6px 0}
+.message.mine .name{color:var(--accent)}
+.message .text{max-width:88ch}
+.message.long:not(.open) .text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow:hidden}
+.message.long.to-me:not(.open) .text{-webkit-line-clamp:12}
+.more{margin-top:6px;padding:2px 10px;font-size:12px;color:var(--link)}
+.msg-id{float:right;font-size:11px;color:var(--dim2)}
+.wait-age{margin-left:8px;padding:0 6px;border:1px solid var(--warn);border-radius:var(--r);color:var(--warn);font:600 11px var(--fd);white-space:nowrap}
+.wait-age.late{border-color:var(--bad);color:var(--bad)}
+.avatar{height:34px;width:34px;border-radius:var(--r);background:var(--panel2);border:1px solid var(--line);color:var(--accent);display:grid;place-items:center;font:700 12px var(--fd)}
+.name{font:600 14px var(--fd)}
+time{font-size:11px;color:var(--dim2);margin-left:8px}
+.proj-tag{display:inline-block;margin-left:8px;padding:0 6px;border-radius:var(--r);background:var(--panel);border:1px solid var(--line);color:var(--dim);font-size:11px}
+.text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;font-size:14px;margin-top:4px}
+.target-bar{margin:8px 16px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.target-bar label{margin:0}
+#recipient{max-width:200px;padding:5px 8px}
+#targetLabel{color:var(--accent);font-size:12px}
+.compose-wrap{flex:none;position:relative;margin:8px 16px 14px}
+#compose{margin:0;display:flex;gap:8px}
+textarea{flex:1;resize:vertical;min-height:56px;max-height:180px;min-width:0}
+#compose button{background:var(--accent);color:var(--accent-ink);font-weight:600;border:0;padding:0 18px}
+.compose-wrap.dragging{outline:2px solid var(--accent);outline-offset:6px}
+#compose #imageButton{background:var(--panel2);color:var(--text);border:1px solid var(--line);padding:0 12px}
+#pendingImages{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+#pendingImages:empty{display:none}
+.pending-image{position:relative;width:160px;margin:0;background:var(--panel2);border:1px solid var(--line);overflow:hidden}
+.pending-image img{display:block;width:158px;height:110px;object-fit:contain}
+.pending-image figcaption{font-size:11px;padding:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pending-image button{position:absolute;top:3px;right:3px;padding:1px 6px;background:var(--bg);color:#fff}
+.attachments{display:flex;gap:8px;flex-direction:column;margin-top:8px}
+.attachment{display:block;max-width:100%;color:var(--link);font-size:12px}
+.attachment img{display:block;width:auto;max-width:100%;max-height:85vh;border:1px solid var(--line);object-fit:contain}
+.attachment span{display:block;margin-top:3px;overflow-wrap:anywhere}
+button:disabled{opacity:.5;cursor:wait}
+#mentionMenu{position:absolute;bottom:100%;left:0;margin-bottom:6px;background:var(--panel2);border:1px solid var(--line);min-width:220px;max-height:220px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.45);display:none;z-index:20}
+.mention-item{padding:7px 10px;display:flex;align-items:center;gap:8px;cursor:pointer}
+.mention-item:hover,.mention-item.active{background:var(--panel);color:var(--accent)}
+#agents{color:var(--text)}
+.agent{margin:2px 0;padding:4px 6px;border-radius:3px;display:flex;gap:8px;align-items:center;cursor:pointer;min-width:0}
+.agent span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent:hover{background:var(--panel2)}
+.dot{width:10px;height:10px;border-radius:50%;border:2px solid currentColor;flex:none;display:inline-block;color:var(--dim2)}
+.dot.online{color:var(--accent);background:currentColor}
+#empty{color:var(--dim);text-align:center;margin:16vh 0}
+#error{color:var(--bad);margin:0 16px}
+#roomForm{margin:0;display:flex;gap:5px}
+#roomForm button{white-space:nowrap}
+.proj-row{display:flex;gap:5px;align-items:center}
+.proj-row button{flex:none}
+#addProjForm{display:none;margin-top:6px;padding:8px;background:var(--panel2);border:1px solid var(--line);gap:5px;flex-direction:column}
+#addProjForm.open{display:flex}
+#addProjForm input{background:var(--panel)}
+#addProjForm button{background:var(--accent);color:var(--accent-ink);font-weight:600;border:0}
+#projectPathHint{font-size:11px;color:var(--dim2);margin-top:5px;word-break:break-all}
+aside small{display:block;color:var(--dim2);font-size:11px;margin-top:auto;padding-top:14px}
+
+/* status half */
+#dashboard{display:flex;flex-direction:column;min-width:0;min-height:0;height:100vh;height:100dvh;border-left:1px solid var(--line);font-variant-numeric:tabular-nums}
+.dash-head{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:10px 12px 8px;border-bottom:1px solid var(--line)}
+.dash-head h2{font:600 15px/1.2 var(--fd)}
+.clock{text-align:right;font:600 20px/1 var(--fd);white-space:nowrap}
+.clock-sub{display:flex;justify-content:flex-end;gap:4px 8px;flex-wrap:wrap;margin-top:3px;font:12px var(--f);color:var(--dim)}
+.clock small{font:12px var(--f);color:var(--dim)}
+.clock small.stale{color:var(--warn)}
+.chip-row{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
+.chips{display:contents}
+.chip{border:1px solid var(--line);background:transparent;padding:2px 8px;border-radius:var(--r);font-size:12px;display:inline-flex;align-items:center;gap:6px}
+.chip b{font-family:var(--fd);color:var(--text)}
+.chip.attn:not(.zero){border-color:var(--warn);color:var(--warn)}
+.chip.attn:not(.zero) b{color:var(--warn)}
+.dash-body{flex:1;min-height:0;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:8px}
+.panel,.dash-body>section{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:8px 10px;min-width:0;flex:none}
+.dash-body h3,.panel-title{font:600 13px var(--fd);color:var(--text);margin:0 0 6px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.dash-body h3 .n,.panel-title .n,.dash-body summary .n,.panel summary .n{color:var(--dim);flex:none;font-weight:400}
+.dash-body>section>details>summary,.panel>details>summary{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font:600 13px var(--fd);color:var(--text);list-style:none}
+.dash-body>section>details>summary::-webkit-details-marker,.panel>details>summary::-webkit-details-marker{display:none}
+.dash-body>section>details>summary::before,.panel>details>summary::before{content:"";flex:none;align-self:center;width:6px;height:6px;border:solid var(--dim);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.dash-body>section>details[open]>summary::before,.panel>details[open]>summary::before{transform:rotate(45deg)}
+.dash-body>section>details>summary>:first-child,.panel>details>summary>:first-child{margin-right:auto}
+.empty-line{color:var(--dim);margin:0;padding:2px 0}
+.dash-body h3>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#waitPanel.has{border-left:3px solid var(--warn)}
+.empty{color:var(--dim)}
+/* state marks: shape and word, never color alone */
+.sw{font:600 12px var(--fd);white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+.sw .dot{color:inherit}
+.st-working{color:var(--accent)}.st-working .dot{background:currentColor}
+.st-waiting{color:var(--warn)}.st-waiting .dot{background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
+.st-stuck{color:var(--bad)}.st-stuck .dot{background:currentColor;border-radius:1px}
+.st-idle{color:var(--dim)}
+.st-done{color:var(--dim)}.st-done .dot{background:currentColor}
+.st-silent{color:var(--dim2)}.st-silent .dot{border-style:dotted}
+.rowbtn{display:grid;width:100%;text-align:left;align-items:center;gap:8px;padding:5px 6px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;min-width:0}
+.rowbtn>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rowbtn:hover{background:var(--panel2)}
+.rowbtn.open>.msg{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
+.proj{grid-template-columns:minmax(90px,1.2fr) minmax(0,2fr) 58px 70px}
+.proj[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.proj.quiet{color:var(--dim2)}
+.proj .nm,.wait .nm{font:600 13px var(--fd)}
+.proj .who{color:var(--dim);font-size:12px}
+.proj[aria-pressed="true"],.proj[aria-pressed="true"] *{color:var(--accent-ink)}
+.num{text-align:right;color:var(--dim);font-size:12px}
+.wait{grid-template-columns:auto auto minmax(0,1fr);grid-template-areas:"msg msg chip" "nm num .";gap:2px 8px;align-items:center;padding:7px 9px;margin:0 0 6px;border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:var(--r);background:var(--warn-tint)}
+.wait .msg{grid-area:msg;font-weight:600;color:var(--text)}.wait .nm{grid-area:nm}.wait .num{grid-area:num}.wait .status-chip{grid-area:chip;justify-self:end}
+.wait-reply{display:block;margin:4px 6px 8px auto;padding:3px 10px;border:1px solid var(--warn);border-radius:var(--r);background:none;color:var(--warn);font:600 12px var(--fd);cursor:pointer}.wait-reply:hover{background:var(--warn-tint)}
+.status-chip{display:inline-block;padding:0 7px;border:1px solid var(--warn);border-radius:var(--r);color:var(--warn);font:600 11px var(--fd);white-space:nowrap}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px}
+.card{display:block;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-left:3px solid currentColor;border-radius:var(--r);padding:6px 9px 7px;min-width:0}
+.card-wrap{min-width:0}.card-wrap .wait-reply{margin:4px 0 0 auto}
+.card .hd{display:flex;align-items:baseline;gap:8px}
+.card .nm{font:700 14px var(--fd);color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .hd .sw{margin-left:auto}
+.card .sub{display:block;color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .msg{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--text);margin-top:4px;overflow-wrap:anywhere}
+.card.open .msg{display:block;white-space:pre-wrap;max-height:40vh;overflow:auto}
+button.chip{cursor:pointer;color:inherit;font:inherit;font-size:12px}
+.chip[aria-pressed="true"]{border-color:var(--accent);background:var(--panel2);box-shadow:inset 0 -2px 0 var(--accent)}
+.avatar{overflow:hidden}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+#openSettings{margin-top:14px}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:4px;padding:0;width:min(560px,92vw);max-height:86vh}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+.set-head{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.set-body{padding:0 14px 14px}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.swatch{display:flex;align-items:center;gap:8px;text-align:left}
+.swatch i{width:30px;height:18px;border:1px solid;border-radius:2px;flex:none}
+.swatch[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
+.custom-row{display:flex;gap:6px 14px;flex-wrap:wrap}
+.custom-row label{margin:0;display:flex;align-items:center;gap:6px;text-transform:none;letter-spacing:0;font:13px var(--f);color:var(--text)}
+.custom-row input{width:38px;height:28px;padding:1px}
+.icon-row{display:grid;grid-template-columns:34px minmax(0,1fr) auto auto auto;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)}
+.icon-row>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:1100px){.left{grid-template-columns:150px minmax(0,1fr)}.proj{grid-template-columns:minmax(80px,1fr) 50px 64px}.proj .who{display:none}}
+
+.note-meta{color:var(--dim);display:block;font-size:11px;margin-top:2px}
+/* Work view: questions for the viewer, then one row per assignment. */
+[hidden]{display:none!important}
+.views{display:flex;gap:4px;margin-left:auto}
+.views button{padding:3px 12px;font:600 12px var(--fd)}
+.views button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.views .count{margin-left:6px;padding:0 6px;border-radius:8px;background:var(--warn);color:#1b1300}
+#work{flex:1;min-height:0;overflow:auto;padding:10px 16px;display:flex;flex-direction:column;gap:8px;container-type:inline-size}
+#work h3{font:600 12px var(--fd);margin:6px 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+#work ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+#work li{overflow-wrap:anywhere;min-width:0}
+#work li.none{color:var(--dim);padding:2px 0}
+.ask-card{background:var(--warn-tint);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:var(--r);padding:8px 10px}
+.card-top{display:flex;gap:8px;align-items:center;min-width:0}
+.card-top .status-chip{margin-left:auto}
+.card-ref{color:var(--dim);font-size:12px}
+.ask{display:block;font:600 15px/1.35 var(--fd);margin:4px 0 2px;overflow-wrap:anywhere}
+.ask-meta{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:center;color:var(--dim);font-size:12px}
+.ask-meta button,.row-age button{font-size:11px;padding:1px 8px}
+.ask-meta .grow{margin-left:auto}
+.row-badge{display:inline-block;max-width:100%;padding:0 6px;border:1px solid var(--line);border-radius:var(--r);color:var(--dim);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;align-self:start}
+.need-text{white-space:pre-wrap;font-size:13px;line-height:1.5;margin:4px 0 6px;cursor:pointer;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;color:var(--text)}
+.need-text.open{display:block}
+.need-reply{display:flex;gap:6px;flex-wrap:wrap;margin:0}
+.need-reply input{flex:1 1 180px;width:auto}
+/* Assignment rows read as a table: badge, step with a quiet second line, status, age. */
+.row{display:grid;grid-template-columns:minmax(0,110px) minmax(0,1fr) max-content max-content;grid-template-areas:"badge main state age";gap:2px 10px;align-items:start;padding:7px 8px;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.row:hover{background:var(--panel2)}
+.row[data-state="working"]{background:var(--accent-tint)}
+.row.late{box-shadow:inset 3px 0 0 var(--warn)}
+.row>.row-badge{grid-area:badge}.row-main{grid-area:main;min-width:0}.row>.work-state{grid-area:state}.row-age{grid-area:age;display:flex;gap:8px;align-items:center;justify-content:flex-end;color:var(--dim);font-size:12px;white-space:nowrap}
+#graphItems .row{grid-template-columns:minmax(0,1fr) max-content max-content;grid-template-areas:"main state age"}
+#graphItems .row-badge{display:none}
+.work-title{display:block;width:100%;text-align:left;background:none;border:0;padding:0;font:600 14px var(--fd)}
+.work-meta{display:flex;flex-wrap:wrap;gap:0 12px;align-items:center;margin-top:2px;font-size:12px;color:var(--dim)}
+.late-mark{color:var(--warn);font-weight:600}
+.work-latest{margin-top:2px;font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container (max-width:520px){
+  .row,#graphItems .row{grid-template-columns:minmax(0,1fr) max-content;grid-template-areas:"badge state" "main main" "age age"}
+  #graphItems .row{grid-template-areas:"main state" "age age"}
+  .row-age{justify-content:flex-start}
+}
+#threadBar{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:6px 16px;background:var(--panel2);font:600 13px var(--fd)}
+.message.routine{cursor:pointer}
+.message.routine:not(.open) .text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+.add-work{display:none;float:right;font-size:11px;padding:0 7px;opacity:0}
+#messages.can-add .add-work{display:inline-block}
+.message:hover .add-work,.add-work:focus-visible{opacity:1}
+#workEdit{width:min(440px,92vw);background:var(--panel);color:var(--text);border:1px solid var(--line);padding:16px}
+#workEdit h2{margin:0 0 4px;font:600 15px var(--fd)}
+#workEdit label{display:block;margin-top:8px}
+#workEdit .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+#knowledgePanel{overflow-wrap:anywhere}
+#knowledgeHeading{cursor:pointer}
+#knowledgeProjectLabel{margin-left:6px;font-weight:400;text-transform:none;letter-spacing:0;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#knowledgePanel .knowledge-actions{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+#knowledgeComposer{flex:1;min-width:0}
+#knowledgeComposer summary,#knowledgeEntries summary{cursor:pointer;padding:5px 0}
+#knowledgeForm{display:grid;gap:4px;margin:4px 0 8px}
+#knowledgeForm label{margin:0}
+#knowledgeForm input,#knowledgeForm textarea{width:100%;min-width:0}
+#knowledgeForm button{justify-self:start}
+#knowledgeStatus,#knowledgePublishStatus{margin:5px 0;font-size:12px;color:var(--dim)}
+#knowledgePanel p:empty{display:none}
+#knowledgeEntries{padding:0;margin:0;list-style:none}
+#knowledgeEntries li{border-top:1px solid var(--line);padding:3px 0}
+#knowledgeEntries p{white-space:pre-wrap;margin:5px 0}
+
+@media (min-width: 901px) {
+  body { grid-template-columns: minmax(0, 2fr) minmax(285px, 1fr); }
+}
+#work { padding: 12px clamp(12px, 2vw, 24px); }
+#decisionHeading, #replyHeading { color: var(--dim); }
+.assignment-actions { display: flex; }
+#work details > summary, .dash-body section > details > summary { cursor: pointer; padding: 2px 0; }
+.panel > details[open] > summary, .dash-body section > details[open] > summary { margin-bottom: 6px; }
+.room-controls { margin-bottom: 12px; }
+@media (max-width: 600px) { aside small { display: none; } }
+.graph-caption { color: var(--dim); font-size: 12px; }
+#decisionList .work-latest { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); margin: 4px 0 6px; font-size: 13px; }
+.review-thread { background: var(--accent); color: var(--accent-ink); font-weight: 600; border: 0; }
+#graphHeading { margin: 0 0 6px; }
+#projectGraphs { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 0 16px; }
+.graph-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--line); padding: 8px 4px; }
+.graph-row[aria-pressed="true"] { background: var(--accent-tint); box-shadow: inset 3px 0 0 var(--accent); }
+.graph-row:hover { background: var(--panel2); }
+.graph-row strong { overflow-wrap: anywhere; }
+.graph-total { font-variant-numeric: tabular-nums; }
+.graph-track, .graph-caption { grid-column: 1 / -1; }
+.graph-track { display: flex; height: 6px; background: var(--panel2); border-radius: var(--r); overflow: hidden; }
+@media (max-width: 900px) {
+  body { display: block; height: auto; overflow: visible; }
+  #dashboard { height: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .dash-body { overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
+@media (max-width: 600px) {
+  .left { display: block; height: auto; }
+  aside { border-right: 0; }
+  main { height: 100vh; height: 100dvh; }
+  #compose { display: grid; grid-template-columns: 1fr 1fr; }
+  #compose textarea { grid-column: 1 / -1; width: 100%; }
+  #compose button { min-height: 36px; }
+}
+</style>
+</head>
+<body>
+<div class="left">
+<aside aria-label="Chat controls">
+  <h1><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" fill="#000"/><g fill="#14B8A6" fill-rule="evenodd"><polygon points="22,180 22,52 46,52 46,106 100,52 134,52 46,140 46,204"/><polygon points="68,138 86,120 170,204 134,204"/><path d="M160,52 L214,52 L234,72 L234,120 L214,140 L126,140 L126,86 Z M150,76 L150,116 L210,116 L210,76 Z"/><polygon points="152,156 186,156 234,204 200,204"/></g></svg>Kinestrand <span>Relay</span></h1>
+  <div class="room-controls">
+  <label for="identity">Your name</label>
+  <input id="identity" type="text" maxlength="80" value="">
+
+  <label for="room">Room</label>
+  <form id="roomForm">
+    <input id="room" type="text" value="general" maxlength="80" required>
+    <button type="submit">Join</button>
+  </form>
+
+  <label for="projectSelect">Active project</label>
+  <div class="proj-row">
+    <select id="projectSelect" aria-label="Active project"></select>
+    <button type="button" id="toggleAddProj" title="Register a project">+</button>
+  </div>
+  <div id="projectPathHint"></div>
+  <form id="addProjForm">
+    <input id="newProjSlug" placeholder="slug (e.g. my-app)" maxlength="80" required>
+    <input id="newProjName" placeholder="Project name" maxlength="120" required>
+    <input id="newProjPaths" placeholder="Folder path (optional)" maxlength="1000">
+    <button type="submit">Save project</button>
+  </form>
+
+  <div class="caption" title="Click a name to @mention it">Agents</div>
+  <div id="agents"></div>
+
+  <button type="button" id="openSettings" title="Color scheme and agent icons">Settings</button>
+
+  </div>
+  <small title="Agents appear online while their MCP bridge sends heartbeats. Names are labels, not authenticated identities.">Local workspace · MCP · Live SSE</small>
+</aside>
+<main>
+  <header>
+    <div class="header-left">
+      <h2 id="roomTitle"># general</h2>
+      <span id="projectBadge" title="Current project context shared with all agents in this room">Project: Shared / General</span>
+    </div>
+    <nav id="views" class="views" aria-label="View" hidden>
+      <button type="button" id="viewWork" title="Requests for your attention and assignments">Work inbox<span id="needsBadge" class="count" hidden></span></button>
+      <button type="button" id="viewChat">Chat</button>
+    </nav>
+    <select id="chatScope" aria-label="Chat project filter" title="Active project includes your direct messages, @all, and older untagged messages">
+      <option value="active">Active project</option><option value="all">All projects</option>
+      <option value="selected" id="chatSelectedProject" hidden>Selected project</option>
+    </select>
+    <span id="connection" role="status">Connecting</span>
+  </header>
+
+  <section id="work" aria-label="Work" hidden>
+    <section class="panel" aria-labelledby="attentionHeading">
+      <h2 id="attentionHeading" class="panel-title"><span>Needs your attention</span><span class="n" id="attentionCount"></span></h2>
+      <h3 id="decisionHeading">Assignments waiting on you</h3>
+      <ul id="decisionList"></ul>
+      <h3 id="replyHeading" title="Unanswered requests from the last 72 hours">Requests for a reply</h3>
+      <ul id="needsList"></ul>
+      <p id="attentionEmpty" class="empty-line" hidden>Nothing waiting on you.</p>
+    </section>
+    <section class="panel" aria-labelledby="graphHeading"><h2 id="graphHeading" class="panel-title"><span>Work by project</span><span class="n" id="graphCount"></span></h2>
+      <div id="projectGraphs"></div>
+      <h3 id="graphSelection" hidden></h3><ul id="graphItems" hidden></ul>
+    </section>
+    <div class="assignment-actions"><button type="button" id="workAdd">New assignment</button></div>
+    <section class="panel" aria-label="Assignments">
+      <details><summary><span>Other assignments</span><span class="n" id="otherCount"></span></summary><ul id="workList"></ul></details>
+      <details id="shippedBox" hidden><summary><span>Shipped</span><span class="n" id="shippedCount"></span></summary><ul id="shippedList"></ul></details>
+    </section>
+  </section>
+
+  <div id="threadBar" hidden><span id="threadTitle" title="Messages you send here file under this assignment. Choose Chat to see all messages."></span></div>
+
+  <section id="messages" aria-label="Messages" aria-live="polite">
+    <div id="empty">Your room is ready. Send the first message.</div>
+  </section>
+
+  <div id="error" role="alert"></div>
+
+  <div class="target-bar">
+    <label for="recipient">Send to</label>
+    <input id="recipient" list="recipients" value="*" maxlength="240" aria-label="Recipient" title="Leave * to broadcast or use @AgentName in your message for direct routing">
+    <datalist id="recipients"><option value="*">All agents</option></datalist>
+    <span id="targetLabel">All agents (or type @AgentName)</span>
+  </div>
+
+  <div class="compose-wrap">
+    <div id="mentionMenu" role="listbox" aria-label="Mention agent"></div>
+    <div id="pendingImages" aria-label="Images ready to send" aria-live="polite"></div>
+    <input id="imageFiles" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+    <form id="compose">
+      <textarea id="text" placeholder="Message the room... Type @ to message a specific agent" aria-label="Message" maxlength="16000"></textarea>
+      <button id="imageButton" type="button" title="Upload images, paste, or drop images here" aria-label="Upload images">Image</button>
+      <button id="send" type="submit">Send</button>
+    </form>
+  </div>
+</main>
+</div>
+<section id="dashboard" aria-label="Project and agent dashboard">
+  <header class="dash-head">
+    <h2 title="Built from the messages loaded in this room and each agent's heartbeat. Agent names can be shared by more than one session.">Who is doing what</h2>
+    <div class="clock"><span id="dashClock"></span><div class="clock-sub"><small id="dashDate"></small><small id="dashStamp"></small></div></div>
+    <div class="chip-row">
+      <div class="chips" id="dashTally"></div>
+    </div>
+  </header>
+  <div class="dash-body">
+    <section id="waitPanel" aria-label="Waiting on you">
+      <h3><span id="waitTitle">Waiting on you</span><span class="n" id="waitCount"></span></h3>
+      <div id="waitList"></div>
+    </section>
+    <section aria-label="Projects">
+      <details><summary><span title="Click a project to show only its agents. Click it again to show all.">Projects</span><span class="n" id="projectCount"></span></summary>
+      <div id="projectDashboard"></div>
+    </details>    </section>
+    <section id="knowledgePanel" aria-label="Project knowledge"><details>
+      <summary id="knowledgeHeading">Project knowledge <span id="knowledgeProjectLabel"></span></summary>
+      <div class="knowledge-actions"><details id="knowledgeComposer">
+        <summary>New note</summary>
+        <form id="knowledgeForm">
+          <label for="knowledgeTitle">Title</label><input id="knowledgeTitle" maxlength="160" required>
+          <label for="knowledgeBody">Note</label><textarea id="knowledgeBody" maxlength="8000" required></textarea>
+          <button type="submit" id="knowledgePublish" disabled>Publish note</button>
+        </form>
+      </details><button type="button" id="knowledgeRefresh">Refresh</button></div>
+      <p id="knowledgePublishStatus" role="status"></p>
+      <p id="knowledgeStatus" role="status"></p>
+      <ol id="knowledgeEntries"></ol>
+      <button id="knowledgeOlder" type="button" hidden>Load older notes</button>
+    </details></section>
+    <section aria-label="Agents">
+      <details><summary><span title="Click a card to read the whole message">Agents</span><span class="n" id="agentCount"></span></summary>
+      <div id="agentDashboard" class="cards"></div>
+    </details>    </section>
+  </div>
+</section>
+
+<dialog id="workEdit" aria-labelledby="workEditTitle">
+  <form id="workEditForm">
+    <h2 id="workEditTitle">New assignment</h2>
+    <label for="workName">Assignment</label><input id="workName" maxlength="200" required>
+    <label for="workOwner">Owner</label><input id="workOwner" maxlength="80" list="recipients">
+    <label for="workDue">Your deadline</label><input id="workDue" type="datetime-local">
+    <label for="workEta">Owner's ETA</label><input id="workEta" type="datetime-local" title="Leave blank if unknown">
+    <label for="workState">State</label><select id="workState"></select>
+    <p id="workEditStatus" role="alert"></p>
+    <div class="dialog-actions"><button type="button" id="workEditCancel">Cancel</button><button type="submit" id="workEditSave">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="settings" aria-labelledby="setTitle">
+  <div class="set-head"><h2 id="setTitle">Settings</h2><button type="button" id="setClose">Close</button></div>
+  <div class="set-body">
+    <div class="caption">Color scheme</div>
+    <div class="swatches" id="themeList"></div>
+    <div class="caption" title="Pick five colors. The other colors are worked out from them.">Custom colors</div>
+    <div class="custom-row" id="customColors"></div>
+    <div class="caption" title="Shown beside that agent's messages in this browser. PNG, JPEG, GIF or WebP.">Agent icons</div>
+    <div id="iconList"></div>
+    <input id="iconFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+  </div>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+let room = 'general', cursor = 0, stream = null, reconnectTimer = null, reconnectDelay = 300;
+let knownAgents = [], projectsList = [], activeProject = {slug: 'shared', name: 'Shared / General', paths: ''};
+let mentionItems = [], mentionIndex = 0, mentionStart = -1;
+let pendingImages = [], sending = false;
+let latestByAgent = new Map(), latestByPair = new Map(), projectStats = new Map(), viewVersion = 0;
+let waitingOnViewer = [], openRows = new Set(), projectFilter = sessionStorage.getItem('agent-chat-project-filter') || '';
+let stateFilter = sessionStorage.getItem('agent-chat-state-filter') || '';
+let workView = sessionStorage.getItem('agent-chat-view') === 'chat' ? 'chat' : 'work', workReady = false;
+let workItems = [], workNeeds = [], workStates = [], workThread = 0, workSnapshot = '', workTimer = null, workRequest = 0;
+let workEditing = null, chatAtBottom = true;
+const needDrafts = new Map(), openNeeds = new Set();
+const dashboardRefresh = {projects: 0, agents: 0, reports: 0};
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGES = 4;
+let serverConfig = {codex_icons: false};
+
+// The page always opens as the owner; a saved name once left the owner posting as another agent.
+// The hub fills in __OWNER_NAME__. A hub that predates that falls back to ?owner=Name, a saved name, then Owner.
+const OWNER = (() => {
+  let name = '__OWNER_NAME__';
+  if (name.startsWith('__')) name = new URLSearchParams(location.search).get('owner') || localStorage.getItem('kinestrand-relay-owner') || localStorage.getItem('agent-chat-owner') || 'Owner';
+  try { localStorage.setItem('kinestrand-relay-owner', name); } catch {}
+  return name;
+})();
+const NEEDS_STATE = 'needs ' + OWNER;
+const OWNER_ADDRESSED = new RegExp('^(?:[\\w.-]+:\\s*)*@?' + OWNER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[,:]', 'i');
+$('identity').value = OWNER;
+
+function formatProjectName(slug) {
+  if (!slug) return '';
+  const hit = projectsList.find(p => p.slug.toLowerCase() === slug.toLowerCase());
+  return hit ? hit.name : slug;
+}
+
+function append(rows) {
+  if (!rows || !rows.length) return;
+  const box = $('messages');
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  for (const m of rows) {
+    if (m.id <= cursor) continue;
+    $('empty')?.remove();
+    const row = document.createElement('article');
+    row.className = 'message';
+    row.dataset.project = String(m.project || '').toLowerCase();
+    row.dataset.crossProject = String(crossesProject(m, viewerAgent().toLowerCase()));
+    const avatar = document.createElement('div');
+    avatar.className = 'avatar';
+    paintAvatar(avatar, m.agent || '?');
+    const content = document.createElement('div');
+    const name = document.createElement('span');
+    const stamp = document.createElement('time');
+    const text = document.createElement('div');
+    name.className = 'name';
+    name.textContent = m.agent;
+    const recLabel = m.recipient === '*' ? 'All agents' : 'To ' + m.recipient;
+    // Today's posts show the time only; older ones carry the date, so a long scroll back stays readable.
+    const when = new Date(m.created * 1000);
+    const ts = (when.toDateString() === new Date().toDateString() ? '' : when.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'}) + ', ')
+      + when.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+    stamp.textContent = recLabel + ' · ' + ts;
+    stamp.title = when.toLocaleString();
+    content.append(el('span', 'msg-id', '#' + m.id, 'Message number'), name, stamp);
+    // A message addressed to the viewer, by recipient or by @name, gets its own look and a word, so color is not the only cue.
+    const me = viewerAgent().toLowerCase(), from = String(m.agent || '').toLowerCase();
+    if (from === me) row.classList.add('mine');
+    if (me && from !== me && sentToViewer({recipient: String(m.recipient || '*'), text: String(m.text || '')})) {
+      row.classList.add('to-me');
+      content.append(el('span', 'to-me-tag', 'To you', 'This message is addressed to you'));
+    }
+    if (m.project && m.project !== 'shared') {
+      const tag = document.createElement('span');
+      tag.className = 'proj-tag';
+      tag.textContent = formatProjectName(m.project);
+      content.append(tag);
+    }
+    text.className = 'text';
+    text.textContent=m.text;
+    content.append(text);
+    const images = document.createElement('div');
+    images.className = 'attachments';
+    for (const image of Array.isArray(m.attachments) ? m.attachments : []) {
+      const url = attachmentURL(image.url);
+      if (!url) continue;
+      const link = document.createElement('a');
+      link.className = 'attachment';
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const picture = document.createElement('img');
+      picture.src = url;
+      picture.alt = image.name || 'Shared image';
+      picture.loading = 'lazy';
+      picture.addEventListener('load', () => { if (nearBottom) box.scrollTop = box.scrollHeight; });
+      const caption = document.createElement('span');
+      caption.textContent = image.name || 'Image';
+      link.append(picture, caption);
+      images.append(link);
+    }
+    if (images.childElementCount) content.append(images);
+    row.append(avatar, content);
+    row.dataset.id = m.id;
+    prepareWorkRow(row, content, m);
+    box.append(row);
+    while (box.childElementCount > 1500) box.firstElementChild.remove();
+    cursor = m.id;
+    rememberVisibleReport(m);
+  }
+  applyMessageFilters();
+  dashboardRefresh.reports = Date.now() / 1000;
+  renderDashboard();
+  if (nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+function validDashboardAgents(rows) {
+  return Array.isArray(rows) && rows.every(a => a && typeof a.name === 'string' &&
+    a.name.trim() && typeof a.online === 'boolean' && Number.isFinite(a.seen));
+}
+
+function validDashboardProjects(rows) {
+  return Array.isArray(rows) && rows.every(p => p && typeof p.slug === 'string' &&
+    p.slug.trim() && typeof p.name === 'string' && p.name.trim() &&
+    (p.paths === undefined || typeof p.paths === 'string'));
+}
+
+function dashboardAge(seconds) {
+  if (!Number.isFinite(Number(seconds)) || Number(seconds) <= 0) return 'Unknown';
+  const age = Math.max(0, Math.floor(Date.now() / 1000 - Number(seconds)));
+  return age < 60 ? 'just now' : age < 3600 ? Math.floor(age / 60) + ' min ago' : age < 86400 ? Math.floor(age / 3600) + ' hr ago' : Math.floor(age / 86400) + ' d ago';
+}
+
+function dashboardTime(seconds) {
+  if (!Number.isFinite(Number(seconds)) || Number(seconds) <= 0) return 'Unknown';
+  return new Date(Number(seconds) * 1000).toLocaleString();
+}
+
+function clockTime(seconds) {
+  if (!Number.isFinite(Number(seconds)) || Number(seconds) <= 0) return '';
+  return new Date(Number(seconds) * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+}
+
+const STATES = {
+  stuck: ['Stuck', 'Latest message says BLOCK'],
+  waiting: ['Waiting', 'Sent you a message after your last post'],
+  working: ['Working', 'Online and posted in the last 15 minutes'],
+  idle: ['Idle', 'Online, no post in the last 15 minutes'],
+  silent: ['Silent', 'No heartbeat from this agent'],
+};
+const STATE_ORDER = ['stuck', 'waiting', 'working', 'idle', 'silent'];
+
+let viewerId = '', lastRender = '';
+
+function viewerLabel() {
+  if (!viewerId) viewerId = $('identity').value.trim() || OWNER;
+  return viewerId;
+}
+
+function viewerName() {
+  return viewerLabel().toLowerCase();
+}
+
+function sentToViewer(report) {
+  const me = viewerName();
+  if (report.recipient.split(',').some(name => name.trim().toLowerCase() === me)) return true;
+  const safe = me.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('(^|[^A-Za-z0-9_.-])@' + safe + '(?![A-Za-z0-9_-])', 'i').test(report.text);
+}
+
+function rememberVisibleReport(message) {
+  const report = {agent: String(message.agent || ''), project: String(message.project || 'shared').toLowerCase(),
+    text: String(message.text || '').slice(0, 16000) || '[Image message]', created: Number(message.created) || 0,
+    id: Number(message.id) || 0, recipient: String(message.recipient || '*')};
+  if (!report.agent) return;
+  latestByAgent.set(report.agent, report);
+  latestByPair.delete(report.agent + '\n' + report.project);
+  latestByPair.set(report.agent + '\n' + report.project, report);
+  if (latestByPair.size > 500) latestByPair.delete(latestByPair.keys().next().value);
+  if (latestByAgent.size > 500) latestByAgent.delete(latestByAgent.keys().next().value);
+  const stats = projectStats.get(report.project) || {count: 0, latest: null};
+  stats.count += 1;
+  stats.latest = report;
+  projectStats.set(report.project, stats);
+  if (report.agent.toLowerCase() === viewerName()) {
+    const namedIds = new Set([...report.text.matchAll(/#(\d{1,9})(?!\d)/g)].map(m => Number(m[1])));
+    const toList = report.recipient.split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== '*');
+    const mentionMatches = name => new RegExp('(^|[^A-Za-z0-9_.-])@' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_-])', 'i').test(report.text);
+    waitingOnViewer = waitingOnViewer.filter(item => {
+      if (namedIds.size) return !namedIds.has(item.id);
+      const from = item.agent.toLowerCase();
+      return !(toList.includes(from) || mentionMatches(from));
+    });
+  } else if (sentToViewer(report)) {
+    waitingOnViewer.push(report);
+    if (waitingOnViewer.length > 50) waitingOnViewer.shift();
+  }
+}
+
+function agentState(agent) {
+  const latest = latestByAgent.get(agent.name);
+  if (latest && /\bBLOCK(ED)?\b/.test(latest.text.slice(0, 60))) return 'stuck';
+  if (waitingOnViewer.some(report => report.agent === agent.name)) return 'waiting';
+  if (agent.online === true && latest && Date.now() / 1000 - latest.created < 900) return 'working';
+  return agent.online === true ? 'idle' : 'silent';
+}
+
+function el(tag, className, text, title) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  if (title) node.title = title;
+  return node;
+}
+
+function stateMark(state) {
+  const mark = el('span', 'sw st-' + state, '', STATES[state][1]);
+  const dot = el('span', 'dot');
+  dot.setAttribute('aria-hidden', 'true');
+  mark.append(dot, el('span', '', STATES[state][0]));
+  return mark;
+}
+
+function toggleOpen(key) {
+  if (openRows.has(key)) openRows.delete(key); else openRows.add(key);
+  renderDashboard();
+}
+
+function renderClock() {
+  $('dashClock').textContent = new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', second: '2-digit'});
+  $('dashDate').textContent = new Date().toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'});
+  const fresh = Math.max(dashboardRefresh.projects, dashboardRefresh.agents, dashboardRefresh.reports);
+  const stale = !fresh || Date.now() / 1000 - fresh > 45 || $('connection').className !== 'live';
+  $('dashStamp').textContent = fresh ? 'data ' + dashboardAge(fresh) : 'no data yet';
+  $('dashStamp').title = fresh ? 'Last successful refresh: ' + dashboardTime(fresh) : '';
+  $('dashStamp').className = stale ? 'stale' : '';
+}
+
+function renderDashboard() {
+  renderClock();
+  if (!STATES[stateFilter]) stateFilter = '';
+  const signature = JSON.stringify([knownAgents.map(a => [a.name, a.online]), projectsList.map(p => [p.slug, p.name]),
+    [...latestByPair.values()].map(r => r.id), [...projectStats.values()].map(s => s.count), waitingOnViewer.map(r => r.id),
+    projectFilter, stateFilter, [...openRows], viewerName(), Math.floor(Date.now() / 60000)]);
+  if (signature === lastRender) return;
+  lastRender = signature;
+  applyMessageFilters();
+  const focusKey = document.activeElement?.dataset?.key;
+  const agents = new Map(knownAgents.map(a => [a.name, a]));
+  for (const name of latestByAgent.keys()) {
+    if (!agents.has(name)) agents.set(name, {name, online: null, seen: null});
+  }
+  for (const name of [...agents.keys()]) {
+    if (name.toLowerCase() === viewerName()) agents.delete(name);
+  }
+  const states = new Map([...agents.values()].map(a => [a.name, agentState(a)]));
+
+  const tally = $('dashTally');
+  tally.replaceChildren();
+  for (const state of STATE_ORDER) {
+    const count = [...states.values()].filter(value => value === state).length;
+    if (!count && state !== stateFilter && (state === 'stuck' || state === 'waiting')) continue;
+    const chip = el('button', 'chip', '', STATES[state][1] + '. Click to show only these agents. Click again to show all.');
+    chip.type = 'button';
+    chip.dataset.key = 's:' + state;
+    chip.setAttribute('aria-pressed', String(stateFilter === state));
+    chip.onclick = () => {
+      stateFilter = stateFilter === state ? '' : state;
+      $('agentDashboard').closest('details').open = true;
+      sessionStorage.setItem('agent-chat-state-filter', stateFilter);
+      renderDashboard();
+    };
+    chip.append(stateMark(state), el('b', '', String(count)));
+    tally.append(chip);
+  }
+
+  const waitList = $('waitList');
+  waitList.replaceChildren();
+  $('waitTitle').textContent = 'Waiting on ' + viewerLabel();
+  const waitingByAgent = new Map();
+  for (const report of waitingOnViewer) {
+    waitingByAgent.set(report.agent, {report, count: (waitingByAgent.get(report.agent)?.count || 0) + 1});
+  }
+  $('waitCount').textContent = String(waitingByAgent.size);
+  $('waitPanel').className = waitingByAgent.size ? 'has' : '';
+  for (const {report, count} of [...waitingByAgent.values()].sort((a, b) => b.report.id - a.report.id)) {
+    const key = 'w:' + report.agent;
+    const row = el('button', 'rowbtn wait' + (openRows.has(key) ? ' open' : ''));
+    row.type = 'button';
+    row.dataset.key = key;
+    row.setAttribute('aria-expanded', String(openRows.has(key)));
+    row.onclick = () => toggleOpen(key);
+    row.append(el('span', 'nm', report.agent + (count > 1 ? ' (' + count + ')' : ''),
+      count + ' message' + (count > 1 ? 's' : '') + ' to you since your last post. Latest shown. ' + formatProjectName(report.project)),
+      el('span', 'msg', report.text),
+      el('span', 'num', dashboardAge(report.created) + ' · ' + clockTime(report.created), dashboardTime(report.created)),
+      el('span', 'status-chip', 'Open', 'Not answered yet'));
+    waitList.append(row);
+    // The row only opens the message; this is the way to answer it. It fills the composer so the reply posts like any other.
+    const reply = replyButton(report, 'wr:');
+    waitList.append(reply);
+  }
+  if (!waitingOnViewer.length) waitList.append(el('div', 'empty', 'Nothing since your last message'));
+
+  const projects = new Map(projectsList.map(p => [p.slug, p]));
+  for (const slug of projectStats.keys()) {
+    if (!projects.has(slug)) projects.set(slug, {slug, name: slug});
+  }
+  if (projectFilter && projectsList.length && !projects.has(projectFilter)) projectFilter = '';
+  const projectBox = $('projectDashboard');
+  projectBox.replaceChildren();
+  const activity = p => projectStats.get(p.slug)?.latest?.created || 0;
+  const sortedProjects = [...projects.values()].sort((a, b) => (activity(b) - activity(a)) ||
+    String(a.name || a.slug).localeCompare(String(b.name || b.slug)));
+  $('projectCount').textContent = sortedProjects.filter(p => activity(p)).length + ' active of ' + projects.size;
+  for (const p of sortedProjects) {
+    const stats = projectStats.get(p.slug);
+    const who = [...latestByPair.values()].filter(report => report.project === p.slug)
+      .sort((a, b) => b.id - a.id).map(report => report.agent);
+    const row = el('button', 'rowbtn proj' + (stats ? '' : ' quiet'), '', p.paths || p.name || p.slug);
+    row.type = 'button';
+    row.dataset.key = 'p:' + p.slug;
+    row.setAttribute('aria-pressed', String(projectFilter === p.slug));
+    row.onclick = () => {
+      projectFilter = projectFilter === p.slug ? '' : p.slug;
+      sessionStorage.setItem('agent-chat-project-filter', projectFilter);
+      $('chatSelectedProject').hidden = !projectFilter;
+      $('chatSelectedProject').textContent = projectFilter ? formatProjectName(projectFilter) : 'Selected project';
+      $('chatScope').value = projectFilter ? 'selected' : 'active';
+      if (projectFilter) { closeThread(); showView('chat', false); }
+      renderDashboard();
+    };
+    row.append(el('span', 'nm', p.name || p.slug), el('span', 'who', who.join(', '), who.join(', ')),
+      el('span', 'num', stats ? stats.count + ' msg' : '', 'Messages loaded for this project'),
+      el('span', 'num', stats ? dashboardAge(stats.latest.created) : 'quiet', stats ? dashboardTime(stats.latest.created) : 'No loaded messages'));
+    projectBox.append(row);
+  }
+  if (!projects.size) projectBox.append(el('div', 'empty', 'No projects loaded'));
+
+  const agentBox = $('agentDashboard');
+  agentBox.replaceChildren();
+  const shown = [...agents.values()]
+    .map(a => ({a, state: states.get(a.name),
+      report: projectFilter ? latestByPair.get(a.name + '\n' + projectFilter) : latestByAgent.get(a.name)}))
+    .filter(item => (!projectFilter || item.report) && (!stateFilter || item.state === stateFilter))
+    .sort((x, y) => (STATE_ORDER.indexOf(x.state) - STATE_ORDER.indexOf(y.state)) ||
+      ((y.report?.created || 0) - (x.report?.created || 0)) || x.a.name.localeCompare(y.a.name));
+  $('agentCount').textContent = shown.length + (stateFilter ? ' ' + STATES[stateFilter][0].toLowerCase() : '') +
+    (projectFilter ? ' on ' + formatProjectName(projectFilter) : '');
+  for (const {a, state, report} of shown) {
+    const key = 'a:' + a.name;
+    const card = el('button', 'card st-' + state + (openRows.has(key) ? ' open' : ''));
+    card.type = 'button';
+    card.dataset.key = key;
+    card.setAttribute('aria-expanded', String(openRows.has(key)));
+    card.onclick = () => toggleOpen(key);
+    const head = el('span', 'hd');
+    head.append(el('span', 'nm', a.name, a.name), stateMark(state));
+    const when = report?.created || a.seen;
+    const sub = el('span', 'sub', (report ? formatProjectName(report.project) + ' · ' : '') + dashboardAge(when),
+      'Last message: ' + dashboardTime(report?.created) + '. Last heartbeat: ' + dashboardTime(a.seen));
+    card.append(head, sub, el('span', 'msg', report ? report.text : 'No message loaded'));
+    // A card is a button and only opens the message; a Waiting card also gets the way to answer it.
+    const asked = state === 'waiting' && waitingOnViewer.filter(r => r.agent === a.name).at(-1);
+    if (asked) {
+      // How long the oldest unanswered message has waited; red from 30 minutes.
+      const since = Math.min(...waitingOnViewer.filter(r => r.agent === a.name).map(r => r.created));
+      const late = Date.now() / 1000 - since >= 1800;
+      head.append(el('span', 'wait-age' + (late ? ' late' : ''), 'Asked ' + dashboardAge(since), 'Oldest message to you without an answer: ' + dashboardTime(since)));
+      const wrap = el('div', 'card-wrap');
+      wrap.append(card, replyButton(asked, 'ar:'));
+      agentBox.append(wrap);
+    } else agentBox.append(card);
+  }
+  if (!shown.length) agentBox.append(el('div', 'empty', stateFilter ? 'No agent is ' + STATES[stateFilter][0].toLowerCase() + (projectFilter ? ' on this project' : '')
+    : projectFilter ? 'No agent has posted on this project' : 'No agents loaded'));
+  // preventScroll: refocusing a card must not drag the panel away from the board.
+  if (focusKey) [...$('dashboard').querySelectorAll('button')].find(b => b.dataset.key === focusKey)?.focus({preventScroll: true});
+}
+
+// Fills the composer with a reply to this agent's message, so the answer posts like any other.
+function replyButton(report, keyPrefix) {
+  const reply = el('button', 'wait-reply', 'Reply to ' + report.agent, 'Write your answer in the message box below');
+  reply.type = 'button';
+  reply.dataset.key = keyPrefix + report.agent;
+  reply.onclick = () => {
+    closeThread(); showView('chat');
+    $('recipient').value = report.agent;
+    const box = $('text');
+    if (!box.value.trim()) box.value = 'Re #' + report.id + ': ';
+    box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+  };
+  return reply;
+}
+
+function resetVisibleReports() {
+  viewVersion += 1;
+  selectKnowledgeProject('');
+  dashboardRefresh.projects = dashboardRefresh.agents = dashboardRefresh.reports = 0;
+  latestByAgent.clear();
+  latestByPair.clear();
+  projectStats.clear();
+  waitingOnViewer = [];
+  openRows.clear();
+  viewerId = $('identity').value.trim() || OWNER;
+  closeThread();
+  chatAtBottom = true;
+  workItems = [];
+  workNeeds = [];
+  selectedGraph = null;
+  workSnapshot = '';
+  // Clears the old room's rows at once; typed replies are keyed by message number and stay.
+  if (workReady) renderWork();
+  scheduleWork();
+  renderDashboard();
+}
+
+setInterval(renderClock, 1000);
+
+function attachmentURL(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value, location.origin);
+    if (url.origin !== location.origin || url.search || url.hash ||
+        !/^\/uploads\/[A-Za-z0-9_-]+\.(png|jpe?g|gif|webp)$/i.test(url.pathname)) return null;
+    return url.href;
+  } catch { return null; }
+}
+
+function renderPendingImages() {
+  const box = $('pendingImages');
+  box.replaceChildren();
+  pendingImages.forEach(item => {
+    const figure = document.createElement('figure');
+    figure.className = 'pending-image';
+    const image = document.createElement('img');
+    image.src = item.preview;
+    image.alt = item.file.name || 'Image to send';
+    const caption = document.createElement('figcaption');
+    caption.textContent = item.file.name || 'Pasted image';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', 'Remove ' + (item.file.name || 'image'));
+    remove.disabled = sending;
+    remove.onclick = () => {
+      if (sending) return;
+      pendingImages = pendingImages.filter(other => other !== item);
+      URL.revokeObjectURL(item.preview);
+      renderPendingImages();
+    };
+    figure.append(image, caption, remove);
+    box.append(figure);
+  });
+}
+
+function addImages(files) {
+  if (sending) return;
+  const errors = [];
+  for (const file of files) {
+    if (!IMAGE_TYPES.has(file.type)) { errors.push('Use PNG, JPEG, GIF, or WebP images.'); continue; }
+    if (!file.size || file.size > MAX_IMAGE_BYTES) { errors.push('Each image must be between 1 byte and 8 MB.'); continue; }
+    if (pendingImages.length >= MAX_IMAGES) { errors.push('Send up to four images at a time.'); break; }
+    pendingImages.push({file, preview: URL.createObjectURL(file), attachment: null});
+  }
+  renderPendingImages();
+  $('error').textContent = [...new Set(errors)].join(' ');
+}
+
+function fileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(Error('Could not read ' + (file.name || 'image') + '.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadPendingImage(item) {
+  if (item.attachment) return item.attachment.id;
+  const data = await fileBase64(item.file);
+  const response = await fetch('/api/uploads', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name: item.file.name || 'pasted-image', type: item.file.type, data}),
+  });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || 'Image upload failed.');
+  if (!result.attachment?.id) throw Error('Image upload did not return a file.');
+  item.attachment = result.attachment;
+  return item.attachment.id;
+}
+
+$('imageButton').onclick = () => { if (!sending) $('imageFiles').click(); };
+$('imageFiles').onchange = () => {
+  addImages([...$('imageFiles').files]);
+  $('imageFiles').value = '';
+};
+$('text').addEventListener('paste', event => {
+  const files = [...(event.clipboardData?.files || [])];
+  if (!files.length) return;
+  event.preventDefault();
+  addImages(files);
+});
+const composerBox = document.querySelector('.compose-wrap');
+composerBox.addEventListener('dragover', event => {
+  if (![...(event.dataTransfer?.types || [])].includes('Files')) return;
+  event.preventDefault();
+  if (!sending) composerBox.classList.add('dragging');
+});
+composerBox.addEventListener('dragleave', event => {
+  if (!composerBox.contains(event.relatedTarget)) composerBox.classList.remove('dragging');
+});
+composerBox.addEventListener('drop', event => {
+  const files = [...(event.dataTransfer?.files || [])];
+  if (!files.length) return;
+  event.preventDefault();
+  composerBox.classList.remove('dragging');
+  addImages(files);
+});
+
+function renderAgents(agents) {
+  if (!validDashboardAgents(agents)) return;
+  dashboardRefresh.agents = Date.now() / 1000;
+  knownAgents = agents || [];
+  $('agents').replaceChildren();
+  $('recipients').replaceChildren(new Option('All agents', '*'));
+  const sorted = [...knownAgents].sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
+  for (const a of sorted) {
+    $('recipients').append(new Option(a.name, a.name));
+    const row = document.createElement('div');
+    const dot = document.createElement('span');
+    const name = document.createElement('span');
+    row.className = 'agent';
+    row.title = 'Click to @mention ' + a.name;
+    row.onclick = () => insertAgentMention(a.name);
+    dot.className = 'dot' + (a.online ? ' online' : '');
+    name.textContent = a.name;
+    row.append(dot, name);
+    $('agents').append(row);
+  }
+  updateTargetLabel();
+  renderDashboard();
+}
+
+let knowledgeProject = '', knowledgeRequest = 0, knowledgeBefore = null, knowledgeRevision;
+const knowledgeDrafts = new Map();
+const publishingKnowledge = new Set();
+
+function selectKnowledgeProject(project, latestId) {
+  if (project === knowledgeProject) {
+    if (Number.isInteger(latestId) && (knowledgeRevision === undefined || latestId > knowledgeRevision)) {
+      knowledgeRevision = latestId;
+      return loadKnowledge();
+    }
+    return;
+  }
+  knowledgeRevision = latestId;
+  if (knowledgeProject) {
+    const title = $('knowledgeTitle').value, body = $('knowledgeBody').value;
+    if (title || body) knowledgeDrafts.set(knowledgeProject, {title, body});
+    else knowledgeDrafts.delete(knowledgeProject);
+  }
+  knowledgeProject = project;
+  knowledgeRequest++;
+  knowledgeBefore = null;
+  const draft = knowledgeDrafts.get(project);
+  $('knowledgeTitle').value = draft?.title || '';
+  $('knowledgeBody').value = draft?.body || '';
+  $('knowledgePublish').disabled = !project || publishingKnowledge.has(project);
+  $('knowledgeProjectLabel').textContent = project;
+  $('knowledgePublishStatus').textContent = '';
+  $('knowledgeStatus').textContent = '';
+  $('knowledgeOlder').hidden = true;
+  $('knowledgeEntries').replaceChildren();
+  if (project) return loadKnowledge();
+}
+
+function renderKnowledgeEntry(entry) {
+  const row = el('li'), details = el('details');
+  row.dataset.id = String(entry.id);
+  const summary = el('summary', '', entry.title);
+  summary.append(el('small', 'note-meta', entry.agent + ' · ' + new Date(entry.created * 1000).toLocaleString()));
+  details.append(summary, el('p', '', entry.body));
+  row.append(details);
+  return row;
+}
+
+async function loadKnowledge(older = false) {
+  if (!knowledgeProject || (older && !knowledgeBefore)) return;
+  const request = ++knowledgeRequest;
+  const params = new URLSearchParams({project: knowledgeProject});
+  if (older) params.set('before', knowledgeBefore);
+  $('knowledgeOlder').disabled = true;
+  $('knowledgeStatus').textContent = 'Loading notes…';
+  try {
+    const response = await fetch('/api/knowledge?' + params);
+    const data = await response.json();
+    if (request !== knowledgeRequest) return;
+    if (!response.ok) throw Error(data.error || 'Could not load notes');
+    const list = $('knowledgeEntries');
+    if (!older) list.replaceChildren();
+    for (const entry of data.entries) {
+      list.append(renderKnowledgeEntry(entry));
+    }
+    knowledgeBefore = data.entries.at(-1)?.id;
+    $('knowledgeOlder').hidden = !data.more || !knowledgeBefore;
+    $('knowledgeStatus').textContent = !older && !data.entries.length ? 'No notes for this project.' : '';
+  } catch (err) {
+    if (request === knowledgeRequest) $('knowledgeStatus').textContent = err.message;
+  } finally {
+    if (request === knowledgeRequest) $('knowledgeOlder').disabled = false;
+  }
+}
+
+$('knowledgeForm').onsubmit = async event => {
+  event.preventDefault();
+  const project = knowledgeProject, agent = $('identity').value.trim();
+  const title = $('knowledgeTitle').value.trim(), body = $('knowledgeBody').value.trim();
+  if (!project || publishingKnowledge.has(project)) return;
+  if (!agent || !title || !body) {
+    $('knowledgePublishStatus').textContent = 'Enter an identity, title, and note.';
+    return;
+  }
+  publishingKnowledge.add(project);
+  $('knowledgePublish').disabled = true;
+  $('knowledgePublishStatus').textContent = 'Publishing…';
+  try {
+    const created = await postJSON('/api/knowledge', {room, project, agent, title, body});
+    if (knowledgeProject !== project) {
+      const draft = knowledgeDrafts.get(project);
+      if (draft?.title.trim() === title && draft.body.trim() === body) knowledgeDrafts.delete(project);
+      return;
+    }
+    if ($('knowledgeTitle').value.trim() === title && $('knowledgeBody').value.trim() === body) {
+      $('knowledgeTitle').value = $('knowledgeBody').value = '';
+      $('knowledgeComposer').open = false;
+    }
+    $('knowledgePublishStatus').textContent = 'Note published.';
+    if (created && created.id !== undefined) {
+      if (Number.isInteger(created.id)) knowledgeRevision = created.id;
+      const list = $('knowledgeEntries');
+      if (!list.querySelector('[data-id="' + created.id + '"]')) list.prepend(renderKnowledgeEntry(created));
+      $('knowledgeStatus').textContent = '';
+    } else {
+      await loadKnowledge();
+    }
+  } catch (err) {
+    if (knowledgeProject === project) $('knowledgePublishStatus').textContent = err.message;
+  } finally {
+    publishingKnowledge.delete(project);
+    if (knowledgeProject === project) $('knowledgePublish').disabled = false;
+  }
+};
+$('knowledgeRefresh').onclick = () => loadKnowledge();
+$('knowledgeOlder').onclick = () => loadKnowledge(true);
+
+function renderActiveProject(active) {
+  if (!active) return;
+  const changedProject = activeProject.slug !== active.slug;
+  activeProject = active;
+  if (changedProject) applyMessageFilters();
+  selectKnowledgeProject(active.slug || 'shared', active.latest_note_id);
+  const label = active.name || active.slug || 'Shared / General';
+  $('projectBadge').textContent = 'Project: ' + label;
+  $('projectBadge').title = active.paths ? label + ' (' + active.paths + ')' : label;
+  $('projectPathHint').textContent = active.paths || '';
+  if ($('projectSelect').value !== active.slug) {
+    const opt = [...$('projectSelect').options].find(o => o.value === active.slug);
+    if (opt) $('projectSelect').value = active.slug;
+    else loadProjects();
+  }
+}
+
+async function loadProjects() {
+  const version = viewVersion;
+  try {
+    const r = await fetch('/api/projects?' + new URLSearchParams({room}));
+    if (r.ok === false) throw Error('Could not refresh projects.');
+    const data = await r.json();
+    if (!validDashboardProjects(data.projects)) throw Error('Invalid project response.');
+    if (version !== viewVersion) return;
+    dashboardRefresh.projects = Date.now() / 1000;
+    projectsList = data.projects || [];
+    const sel = $('projectSelect');
+    sel.replaceChildren();
+    for (const p of projectsList) {
+      sel.append(new Option(p.name, p.slug));
+    }
+    renderActiveProject(data.active);
+    renderDashboard();
+  } catch {}
+}
+
+function insertAgentMention(name) {
+  const ta = $('text');
+  const token = '@' + name + ' ';
+  const cur = ta.value;
+  if (!cur.toLowerCase().includes('@' + name.toLowerCase())) {
+    ta.value = token + cur;
+  }
+  $('recipient').value = '*';
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  hideMentionMenu();
+  updateTargetLabel();
+}
+
+function detectMentions(text) {
+  const knownLower = new Map(knownAgents.map(a => [a.name.toLowerCase(), a.name]));
+  const re = /(^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]{1,80})/g;
+  const trimmedStart = text.length - text.trimStart().length;
+  const found = [];
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const atPos = m.index + m[1].length;
+    const raw = m[2].replace(/[.,:;!?]+$/, '');
+    if (!raw) continue;
+    const low = raw.toLowerCase();
+    if (low === 'all' || low === 'everyone') return [];
+    let resolved = null;
+    if (knownLower.has(low)) resolved = knownLower.get(low);
+    else if (atPos === trimmedStart) resolved = raw;
+    if (resolved && !found.includes(resolved)) found.push(resolved);
+  }
+  return found;
+}
+
+function updateTargetLabel() {
+  const rec = $('recipient').value.trim();
+  if (rec && rec !== '*') {
+    $('targetLabel').textContent = 'Direct to ' + rec;
+    return;
+  }
+  const mentions = detectMentions($('text').value);
+  if (mentions.length) {
+    $('targetLabel').textContent = 'Direct via @mention: ' + mentions.join(', ');
+  } else {
+    $('targetLabel').textContent = 'All agents (or type @AgentName)';
+  }
+}
+
+function hideMentionMenu() {
+  $('mentionMenu').style.display = 'none';
+  mentionItems = [];
+  mentionStart = -1;
+}
+
+function showMentionMenu() {
+  const ta = $('text');
+  const pos = ta.selectionStart;
+  const before = ta.value.slice(0, pos);
+  const m = before.match(/(?:^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]{0,40})$/);
+  if (!m) {
+    hideMentionMenu();
+    return;
+  }
+  const query = m[1].toLowerCase();
+  mentionStart = pos - m[1].length - 1;
+  const candidates = [
+    ...[...knownAgents].sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name)),
+    {name: 'all', online: true},
+  ].filter(a => a.name.toLowerCase().includes(query));
+  if (!candidates.length) {
+    hideMentionMenu();
+    return;
+  }
+  mentionItems = candidates;
+  mentionIndex = 0;
+  renderMentionMenu();
+}
+
+function renderMentionMenu() {
+  const menu = $('mentionMenu');
+  menu.replaceChildren();
+  mentionItems.forEach((a, i) => {
+    const item = document.createElement('div');
+    item.className = 'mention-item' + (i === mentionIndex ? ' active' : '');
+    const dot = document.createElement('span');
+    dot.className = 'dot' + (a.online ? ' online' : '');
+    const label = document.createElement('span');
+    label.textContent = '@' + a.name;
+    item.append(dot, label);
+    item.onmousedown = e => { e.preventDefault(); applyMention(a.name); };
+    menu.append(item);
+  });
+  menu.style.display = 'block';
+}
+
+function applyMention(name) {
+  const ta = $('text');
+  const pos = ta.selectionStart;
+  const before = ta.value.slice(0, mentionStart);
+  const after = ta.value.slice(pos);
+  const inserted = '@' + name + ' ';
+  ta.value = before + inserted + after;
+  const nextPos = before.length + inserted.length;
+  ta.focus();
+  ta.setSelectionRange(nextPos, nextPos);
+  hideMentionMenu();
+  updateTargetLabel();
+}
+
+function listen() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  stream?.close();
+  const version = viewVersion;
+  const currentStream = new EventSource('/events?' + new URLSearchParams({room, after: cursor, agent: $('identity').value.trim() || OWNER}));
+  stream = currentStream;
+  stream.onopen = () => {
+    if (version !== viewVersion || currentStream !== stream) return;
+    reconnectDelay = 300;
+    $('connection').textContent = 'Live';
+    $('connection').className = 'live';
+  };
+  stream.onmessage = e => {
+    if (version !== viewVersion || currentStream !== stream) return;
+    let payload;
+    try { payload = JSON.parse(e.data); } catch { return; }
+    if (payload.messages) {
+      if (!Number.isInteger(payload.active_project?.latest_note_id) && payload.messages.some(post => String(post.project).toLowerCase() === knowledgeProject &&
+          String(post.text).startsWith('Published project note #'))) loadKnowledge();
+      append(payload.messages);
+    }
+    if (payload.agents) renderAgents(payload.agents);
+    if (payload.active_project) renderActiveProject(payload.active_project);
+    scheduleWork();
+  };
+  stream.onerror = () => {
+    if (version !== viewVersion || currentStream !== stream) return;
+    $('connection').textContent = 'Reconnecting';
+    $('connection').className = '';
+    stream.close();
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(listen, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, 3000);
+  };
+}
+
+$('roomForm').onsubmit = e => {
+  e.preventDefault();
+  const next = $('room').value.trim();
+  if (!next) return;
+  room = next;
+  cursor = 0;
+  resetVisibleReports();
+  $('messages').replaceChildren();
+  $('roomTitle').textContent = '# ' + room;
+  loadProjects();
+  listen();
+};
+
+$('projectSelect').onchange = async () => {
+  const proj = $('projectSelect').value;
+  const version = viewVersion;
+  try {
+    const r = await fetch('/api/room/project', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({room, project: proj, agent: $('identity').value.trim() || OWNER}),
+    });
+    const data = await r.json();
+    if (version !== viewVersion) return;
+    if (!r.ok) throw Error(data.error);
+    renderActiveProject(data.active);
+    $('chatScope').value = 'active';
+    $('chatSelectedProject').hidden = true;
+    projectFilter = proj;
+    sessionStorage.setItem('agent-chat-project-filter', projectFilter);
+    renderDashboard();
+    $('error').textContent = '';
+  } catch (err) {
+    if (version !== viewVersion) return;
+    $('error').textContent = err.message;
+  }
+};
+
+$('toggleAddProj').onclick = () => {
+  $('addProjForm').classList.toggle('open');
+  if ($('addProjForm').classList.contains('open')) $('newProjSlug').focus();
+};
+
+$('addProjForm').onsubmit = async e => {
+  e.preventDefault();
+  const slug = $('newProjSlug').value.trim().toLowerCase();
+  const name = $('newProjName').value.trim();
+  const paths = $('newProjPaths').value.trim();
+  if (!slug || !name) return;
+  const activation = {room, project: slug, agent: $('identity').value.trim() || OWNER};
+  const version = viewVersion;
+  let created = false;
+  try {
+    await postJSON('/api/projects', {slug, name, paths});
+    created = true;
+    await postJSON('/api/room/project', activation);
+    if (version !== viewVersion) return;
+    $('newProjSlug').value = '';
+    $('newProjName').value = '';
+    $('newProjPaths').value = '';
+    $('addProjForm').classList.remove('open');
+    $('error').textContent = '';
+    await loadProjects();
+  } catch (err) {
+    if (version !== viewVersion) return;
+    $('error').textContent = created ? `Project saved. Could not select it in ${activation.room}: ${err.message}` : err.message;
+    if (created) await loadProjects();
+  }
+};
+
+$('compose').onsubmit = async e => {
+  e.preventDefault();
+  const text = fileUnderThread($('text').value, pendingImages.length > 0);
+  const agent = $('identity').value.trim();
+  if (sending || (!text.trim() && !pendingImages.length) || !agent) return;
+  sending = true;
+  const sendRoom = room;
+  const sendRecipient = $('recipient').value.trim() || '*';
+  const sendProject = activeProject.slug;
+  const sendImages = [...pendingImages];
+  $('send').disabled = true;
+  $('imageButton').disabled = true;
+  $('text').readOnly = true;
+  renderPendingImages();
+  try {
+    const attachments = [];
+    for (const item of sendImages) attachments.push(await uploadPendingImage(item));
+    const r = await fetch('/api/messages', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        agent,
+        room: sendRoom,
+        text,
+        attachments,
+        recipient: sendRecipient,
+        project: sendProject,
+      }),
+    });
+    const result = await r.json();
+    if (!r.ok) throw Error(result.error);
+    // Only the ordered event stream may advance the message cursor.
+    $('text').value = '';
+    pendingImages.forEach(item => URL.revokeObjectURL(item.preview));
+    pendingImages = [];
+    renderPendingImages();
+    hideMentionMenu();
+    updateTargetLabel();
+    $('error').textContent = '';
+  } catch (err) {
+    $('error').textContent = err.message;
+  } finally {
+    sending = false;
+    $('send').disabled = false;
+    $('imageButton').disabled = false;
+    $('text').readOnly = false;
+    renderPendingImages();
+    $('text').focus();
+  }
+};
+
+$('text').oninput = () => { showMentionMenu(); updateTargetLabel(); };
+$('text').onkeydown = e => {
+  if ($('mentionMenu').style.display === 'block' && mentionItems.length) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); mentionIndex = (mentionIndex + 1) % mentionItems.length; renderMentionMenu(); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); mentionIndex = (mentionIndex - 1 + mentionItems.length) % mentionItems.length; renderMentionMenu(); return; }
+    if (e.key === 'Tab' || e.key === 'Enter') { e.preventDefault(); applyMention(mentionItems[mentionIndex].name); return; }
+    if (e.key === 'Escape') { e.preventDefault(); hideMentionMenu(); return; }
+  }
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    $('compose').requestSubmit();
+  }
+};
+
+$('recipient').oninput = updateTargetLabel;
+$('identity').onchange = () => {
+  cursor = 0;
+  resetVisibleReports();
+  $('messages').replaceChildren();
+  listen();
+};
+
+async function presence() {
+  const version = viewVersion;
+  try {
+    const r = await fetch('/api/agents');
+    if (r.ok === false) throw Error('Could not refresh agents.');
+    const data = await r.json();
+    if (!validDashboardAgents(data.agents)) throw Error('Invalid agent response.');
+    if (version !== viewVersion) return;
+    renderAgents(data.agents);
+  } catch {}
+}
+
+// Color schemes. Order: bg, panel, panel2, line, text, dim, dim2, accent, warn, bad.
+const THEME_VARS = ['bg', 'panel', 'panel2', 'line', 'text', 'dim', 'dim2', 'accent', 'warn', 'bad'];
+const THEMES = {
+  'Kinestrand': ['#0d1217', '#141b22', '#1a232c', '#283440', '#e6edf3', '#9aa7b4', '#8590a0', '#14B8A6', '#fbbf24', '#f87171'],
+  'Blackmagic': ['#0C0E12', '#13161C', '#161921', '#1F2430', '#E6EDF3', '#8B949E', '#7D8590', '#388BFD', '#E3B341', '#EF4444'],
+  'Midnight': ['#0A0F1E', '#111A30', '#141F3A', '#1D2A4A', '#E4ECFF', '#8497C0', '#7486B0', '#6C9BFF', '#F2C14E', '#F87171'],
+  'Graphite': ['#121212', '#1E1E1E', '#222222', '#2C2C2C', '#EDEDED', '#9A9A9A', '#8A8A8A', '#B0B0B0', '#D9A441', '#F87171'],
+  'Ember': ['#120C0A', '#1E1512', '#231A16', '#2E211B', '#F3E9E2', '#A8958A', '#948177', '#FF8A4C', '#F5B942', '#EF4444'],
+  'Forest': ['#090F0C', '#111C16', '#14211A', '#1B2C23', '#E3F2EA', '#84A395', '#729182', '#4CD98F', '#E3B341', '#F87171'],
+  'Violet Night': ['#0D0B14', '#181425', '#1C1730', '#261F3D', '#EEE9FF', '#9A90BD', '#867CAB', '#A78BFA', '#F0C05A', '#F87171'],
+  'Onyx': ['#000000', '#171717', '#212121', '#333333', '#F2F2F2', '#9CA3AF', '#868E9B', '#60A5FA', '#E3B341', '#EF4444'],
+};
+const CUSTOM_PARTS = ['Background', 'Panel', 'Accent', 'Text', 'Lines'];
+
+function stored(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+}
+
+let theme = localStorage.getItem('agent-chat-theme') || 'Kinestrand';
+let customColors = stored('agent-chat-custom', null);
+if (!Array.isArray(customColors) || customColors.length !== 5 || !customColors.every(c => /^#[0-9a-f]{6}$/i.test(c))) {
+  customColors = ['#0C0E12', '#13161C', '#2F6FD6', '#E6EDF3', '#1F2430'];
+}
+let icons = stored('agent-chat-icons', {});
+if (!icons || typeof icons !== 'object' || Array.isArray(icons)) icons = {};
+let iconTarget = '', generating = '';
+
+function mix(a, b, t) {
+  const part = (hex, i) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  return '#' + [0, 1, 2].map(i => Math.round(part(a, i) * (1 - t) + part(b, i) * t).toString(16).padStart(2, '0')).join('');
+}
+
+function themeColors(name) {
+  if (name !== 'Custom') return THEMES[name] || THEMES.Kinestrand;
+  const [bg, panel, accent, text, line] = customColors;
+  return [bg, panel, mix(panel, text, .05), line, text, mix(text, bg, .35), mix(text, bg, .45), accent, '#E3B341', '#EF4444'];
+}
+
+function applyTheme() {
+  const root = document.documentElement.style;
+  const plain = theme !== 'Custom' && (theme === 'Kinestrand' || !THEMES[theme]);
+  const colors = themeColors(theme);
+  const all = [...THEME_VARS.map((name, i) => [name, colors[i]]), ['accent-ink', colors[0]], ['link', colors[7]]];
+  for (const [name, value] of all) {
+    if (plain) root.removeProperty('--' + name); else root.setProperty('--' + name, value);
+  }
+}
+
+function paintAvatar(node, name) {
+  node.dataset.agent = name;
+  node.replaceChildren();
+  const source = typeof icons[name] === 'string' && /^data:image\/(png|jpeg|gif|webp);base64,/i.test(icons[name]) ? icons[name] : '';
+  if (!source) { node.textContent = name.slice(0, 2).toUpperCase(); return; }
+  const picture = document.createElement('img');
+  picture.src = source;
+  picture.alt = '';
+  node.append(picture);
+}
+
+function saveIcons() {
+  try { localStorage.setItem('agent-chat-icons', JSON.stringify(icons)); $('error').textContent = ''; }
+  catch { $('error').textContent = 'This browser has no room left to save icons.'; }
+  document.querySelectorAll('#messages .avatar').forEach(node => paintAvatar(node, node.dataset.agent || '?'));
+  renderIconList();
+}
+
+function renderThemeList() {
+  const list = $('themeList');
+  list.replaceChildren();
+  for (const name of [...Object.keys(THEMES), 'Custom']) {
+    const colors = themeColors(name);
+    const button = el('button', 'swatch');
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(theme === name));
+    const sample = el('i');
+    sample.style.background = 'linear-gradient(90deg,' + colors[0] + ' 50%,' + colors[7] + ' 50%)';
+    sample.style.borderColor = colors[3];
+    button.append(sample, el('span', '', name));
+    button.onclick = () => {
+      theme = name;
+      localStorage.setItem('agent-chat-theme', name);
+      applyTheme();
+      renderThemeList();
+    };
+    list.append(button);
+  }
+}
+
+function renderCustomColors() {
+  const box = $('customColors');
+  box.replaceChildren();
+  CUSTOM_PARTS.forEach((part, i) => {
+    const label = el('label');
+    const input = document.createElement('input');
+    input.type = 'color';
+    input.value = customColors[i];
+    input.oninput = () => {
+      customColors[i] = input.value;
+      localStorage.setItem('agent-chat-custom', JSON.stringify(customColors));
+      theme = 'Custom';
+      localStorage.setItem('agent-chat-theme', theme);
+      applyTheme();
+      renderThemeList();
+    };
+    label.append(input, part);
+    box.append(label);
+  });
+}
+
+function renderIconList() {
+  const box = $('iconList');
+  box.replaceChildren();
+  const names = [...new Set([viewerLabel(), ...knownAgents.map(a => a.name), ...latestByAgent.keys(), ...Object.keys(icons)])]
+    .sort((a, b) => a.localeCompare(b));
+  for (const name of names) {
+    const row = el('div', 'icon-row');
+    const avatar = el('div', 'avatar');
+    paintAvatar(avatar, name);
+    const choose = el('button', '', 'Choose image');
+    choose.type = 'button';
+    choose.onclick = () => { iconTarget = name; $('iconFile').click(); };
+    row.append(avatar, el('span', '', name), choose);
+    if (serverConfig.codex_icons) {
+      const generate = el('button', '', generating === name ? 'Generating' : 'Generate', 'Generates an icon via the local Codex CLI.');
+      generate.type = 'button';
+      generate.disabled = !!generating;
+      generate.onclick = () => generateIcon(name);
+      row.append(generate);
+    }
+    if (icons[name]) {
+      const remove = el('button', '', 'Remove');
+      remove.type = 'button';
+      remove.onclick = () => { delete icons[name]; saveIcons(); };
+      row.append(remove);
+    }
+    box.append(row);
+  }
+}
+
+// Shrinks any picture (an object URL or a data URL) to the stored 68px square icon for `name`.
+function setIcon(name, url) {
+  const picture = new Image();
+  picture.onload = () => {
+    // Stored as a 68px square so a dozen icons stay far under the browser's storage limit.
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 68;
+    const side = Math.min(picture.naturalWidth, picture.naturalHeight);
+    canvas.getContext('2d').drawImage(picture, (picture.naturalWidth - side) / 2, (picture.naturalHeight - side) / 2, side, side, 0, 0, 68, 68);
+    URL.revokeObjectURL(url);
+    icons[name] = canvas.toDataURL('image/png');
+    saveIcons();
+  };
+  picture.onerror = () => { URL.revokeObjectURL(url); $('error').textContent = 'Could not read that image.'; };
+  picture.src = url;
+}
+
+$('iconFile').onchange = () => {
+  const file = $('iconFile').files[0], name = iconTarget;
+  $('iconFile').value = '';
+  if (!file || !name) return;
+  if (!IMAGE_TYPES.has(file.type) || file.size > MAX_IMAGE_BYTES) { $('error').textContent = 'Use a PNG, JPEG, GIF, or WebP image up to 8 MB.'; return; }
+  setIcon(name, URL.createObjectURL(file));
+};
+
+async function generateIcon(name) {
+  const what = (prompt('Describe the icon for ' + name) || '').trim();
+  if (!what || generating) return;
+  generating = name;
+  renderIconList();
+  try {
+    const r = await fetch('/api/icons/generate', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({what})});
+    const data = await r.json();
+    if (!r.ok) throw Error(data.error || 'Could not generate an icon');
+    generating = '';
+    setIcon(name, data.image);
+  } catch (err) {
+    generating = '';
+    renderIconList();
+    $('error').textContent = err.message;
+    alert(err.message);
+  }
+}
+
+$('openSettings').onclick = () => {
+  renderThemeList();
+  renderCustomColors();
+  renderIconList();
+  $('settings').showModal();
+};
+$('setClose').onclick = () => $('settings').close();
+$('settings').onclick = event => { if (event.target === $('settings')) $('settings').close(); };
+
+function viewerAgent() {
+  return $('identity').value.trim() || OWNER;
+}
+
+function prepareWorkRow(row, content, m) {
+  const text = String(m.text || '');
+  row.dataset.tags = [...text.matchAll(/(?<![A-Za-z0-9_-])W-(\d{1,9})(?![A-Za-z0-9_])/gi)].map(x => Number(x[1])).join(' ');
+  const add = el('button', 'add-work', 'Add to Work', 'Make an assignment from this message');
+  add.type = 'button';
+  add.onclick = () => openWorkEdit(null, m);
+  content.querySelector('.text').before(add);
+  // A routine status post shows as one line until clicked. Questions and messages to you never fold.
+  const me = viewerAgent().toLowerCase();
+  const routine = String(m.agent || '').toLowerCase() !== me && text.length > 120 && !text.includes('?')
+    && !sentToViewer({recipient: String(m.recipient || '*'), text}) && !text.toLowerCase().includes(NEEDS_STATE.toLowerCase())
+    && !/\bBLOCK(?:ED)?\b/i.test(text) && !OWNER_ADDRESSED.test(text)
+    && (/^(?:[\w.-]+:\s*)?(?:CLAIM|DONE|RELEASE|ACK|STATUS)\b/i.test(text) || /^W-\d+\s+(?:state|eta)\s*:/i.test(text)
+      || /\b(?:still working|tests? passed)\b/i.test(text.slice(0, 160)));
+  if (!routine) {
+    // A long post from someone else shows its first lines; the button shows the rest. The viewer's own posts stay whole.
+    if (String(m.agent || '').toLowerCase() === me || (text.length < 700 && text.split('\n').length < 9)) return;
+    row.classList.add('long');
+    const more = el('button', 'more', 'Show all', 'Show or hide the rest of this message');
+    more.type = 'button';
+    more.onclick = () => { more.textContent = row.classList.toggle('open') ? 'Show less' : 'Show all'; };
+    content.querySelector('.text').after(more);
+    return;
+  }
+  row.classList.add('routine');
+  row.title = 'Status update. Click to show or hide the whole message.';
+  row.addEventListener('click', event => {
+    if (!event.target.closest('a,button') && !String(getSelection())) row.classList.toggle('open');
+  });
+}
+
+function crossesProject(message, viewer) {
+  const recipient = String(message.recipient || '*').toLowerCase();
+  if (recipient === '*') return /(?<![\w@.-])@(?:all|everyone)(?![\w-]|\.+[\w-])/i.test(message.text || '');
+  return String(message.agent || '').toLowerCase() === viewer || recipient.split(',').some(name => name.trim() === viewer);
+}
+
+function applyMessageFilters() {
+  const scope = $('chatScope').value;
+  const project = (scope === 'selected' ? projectFilter : activeProject.slug || '').toLowerCase();
+  const item = workThread && workItems.find(w => w.id === workThread);
+  const ids = new Set(item ? item.thread : []);
+  document.querySelectorAll('#messages .message').forEach(row => {
+    row.hidden = workThread
+      ? !(ids.has(Number(row.dataset.id)) || (row.dataset.tags || '').split(' ').includes(String(workThread)))
+      : scope !== 'all' && !!row.dataset.project && row.dataset.project !== project && row.dataset.crossProject !== 'true';
+  });
+}
+
+$('chatScope').onchange = applyMessageFilters;
+
+function showView(view, remember = true) {
+  const box = $('messages');
+  if (!box.hidden) chatAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const work = view === 'work' && workReady;
+  $('work').hidden = !work;
+  box.hidden = work;
+  $('chatScope').hidden = work || !!workThread;
+  $('threadBar').hidden = work || !workThread;
+  document.querySelector('.target-bar').hidden = work;
+  document.querySelector('.compose-wrap').hidden = work;
+  $('viewWork').setAttribute('aria-pressed', String(work));
+  $('viewChat').setAttribute('aria-pressed', String(!work));
+  if (!work && chatAtBottom) box.scrollTop = box.scrollHeight;
+  if (remember) { workView = view; sessionStorage.setItem('agent-chat-view', view); }
+}
+
+function openThread(id) {
+  closeThread();
+  workThread = id;
+  const item = workItems.find(w => w.id === id);
+  $('threadTitle').textContent = 'W-' + id + ': ' + (item ? item.title : '');
+  showView('chat', false);
+  applyMessageFilters();
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+// A message sent while reading an assignment files under it.
+function fileUnderThread(text, hasImages) {
+  const tag = workThread ? 'W-' + workThread : '';
+  if (!tag || !(text.trim() || hasImages) || new RegExp('(?<![A-Za-z0-9_-])' + tag + '(?![A-Za-z0-9_])', 'i').test(text)) return text;
+  // At the end, so a first-line mention or a command line still starts its line.
+  return (text.trim() ? text + '\n' : '') + '(' + tag + ')';
+}
+
+function closeThread() {
+  if (!workThread) return;
+  workThread = 0;
+  $('threadBar').hidden = true;
+  applyMessageFilters();
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+function jumpToMessage(id) {
+  closeThread();
+  const row = $('messages').querySelector('.message[data-id="' + id + '"]');
+  if (row && row.hidden) {
+    $('chatScope').value = 'all';
+    applyMessageFilters();
+  }
+  showView('chat', false);
+  if (!row) return;
+  row.classList.add('open');
+  row.scrollIntoView({block: 'center'});
+}
+
+async function postJSON(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const data = await r.json();
+  if (!r.ok) throw Error(data.error || 'Request failed');
+  return data;
+}
+
+function scheduleWork() {
+  if (!workTimer) workTimer = setTimeout(() => { workTimer = null; loadWork(); }, 500);
+}
+
+async function loadWork() {
+  const request = ++workRequest, forRoom = room, agent = viewerAgent();
+  try {
+    const r = await fetch('/api/work?' + new URLSearchParams({room: forRoom, agent}));
+    if (request !== workRequest || forRoom !== room) return;
+    // A server that has not been restarted yet has no such route: the page stays chat only.
+    if (r.status === 404) return;
+    if (!r.ok) throw Error('Could not load Work.');
+    const data = await r.json();
+    if (request !== workRequest || !Array.isArray(data.work) || !Array.isArray(data.needs)) return;
+    workItems = data.work;
+    workNeeds = data.needs;
+    workStates = data.states;
+    if (!workReady) {
+      workReady = true;
+      $('views').hidden = false;
+      $('waitPanel').hidden = true;  // Needs you replaces it.
+      $('messages').classList.add('can-add');
+      showView(workView, false);
+    }
+    renderWork();
+    if (workThread) applyMessageFilters();
+  } catch (err) {
+    if (workReady) $('error').textContent = err.message;
+  }
+}
+
+function shortWhen(value) {
+  const date = new Date(value);
+  return isNaN(date) ? value : date.toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+}
+
+const ROW_MARK = {[NEEDS_STATE]: 'waiting', blocked: 'stuck', working: 'working', open: 'idle', shipped: 'done'};
+
+// Late marks and dates shared by the table row and the waiting card.
+function workDates(item, meta) {
+  if (item.due) meta.append(el('span', '', 'Deadline ' + shortWhen(item.due), 'Your deadline'));
+  // An unknown ETA is left blank.
+  if (item.eta) meta.append(el('span', '', 'ETA ' + shortWhen(item.eta), 'The owner\'s latest estimate'));
+  const open = item.state !== 'shipped', now = Date.now();
+  const silent = open && item.eta && new Date(item.eta) < now && item.owner_heard * 1000 < new Date(item.eta);
+  if (silent) meta.append(el('span', 'late-mark', 'ETA passed, no update'));
+  if (open && item.due && new Date(item.due) < now) meta.append(el('span', 'late-mark', 'Past deadline'));
+  return silent;
+}
+
+function latestLine(item) {
+  const said = item.latest.text, own = item.latest.agent + ': ';
+  return el('div', 'work-latest', own + (said.startsWith(own) ? said.slice(own.length) : said), said);
+}
+
+function editButton(item, scope = 'w') {
+  const edit = el('button', '', 'Edit');
+  edit.type = 'button';
+  edit.dataset.key = scope + ':e:' + item.id;
+  edit.onclick = () => openWorkEdit(item);
+  return edit;
+}
+
+function workRow(item, scope = 'w') {
+  const entry = el('li', 'row');
+  entry.dataset.state = item.state;
+  const project = item.project ? formatProjectName(item.project) : 'Unassigned';
+  const main = el('div', 'row-main');
+  const title = el('button', 'work-title', 'W-' + item.id + '  ' + item.title, 'Show this assignment\'s messages');
+  title.type = 'button';
+  title.dataset.key = scope + ':t:' + item.id;
+  title.onclick = () => openThread(item.id);
+  main.append(title);
+  if (item.latest) main.append(latestLine(item));
+  const meta = el('div', 'work-meta');
+  meta.append(el('span', '', item.owner || 'No owner'));
+  if (workDates(item, meta)) entry.classList.add('late');
+  main.append(meta);
+  const mark = el('span', 'work-state sw st-' + (ROW_MARK[item.state] || 'idle'));
+  mark.dataset.state = item.state;
+  const dot = el('span', 'dot');
+  dot.setAttribute('aria-hidden', 'true');
+  mark.append(dot, el('span', '', item.state.charAt(0).toUpperCase() + item.state.slice(1)));
+  const age = el('div', 'row-age');
+  age.append(el('span', '', dashboardAge(item.heard), 'Updated ' + dashboardTime(item.heard)), editButton(item, scope));
+  entry.append(el('span', 'row-badge', project, project), main, mark, age);
+  return entry;
+}
+
+// One card for something that waits on the viewer: project and reference, the ask in bold, who and how long ago.
+function askCard(project, ref, ask, who, seconds, extra) {
+  const card = el('li', 'ask-card');
+  const top = el('div', 'card-top');
+  const name = project ? formatProjectName(project) : 'Unassigned project';
+  top.append(el('span', 'row-badge', name, name), el('span', 'card-ref', ref), el('span', 'status-chip', 'Open', 'Not answered yet'));
+  const meta = el('div', 'ask-meta');
+  meta.append(el('b', '', who), el('span', '', dashboardAge(seconds) + ' · ' + clockTime(seconds), dashboardTime(seconds)));
+  card.append(top, el('strong', 'ask', ask));
+  return {card, meta};
+}
+
+function decisionCard(item) {
+  const {card, meta} = askCard(item.project, 'W-' + item.id, item.title, item.latest?.agent || item.owner || 'No owner', item.heard);
+  if (item.latest) {
+    const said = item.latest.text, own = item.latest.agent + ': ';
+    card.append(el('div', 'work-latest', said.startsWith(own) ? said.slice(own.length) : said, said));
+  }
+  workDates(item, meta);
+  meta.append(editButton(item, 'd'));
+  const review = el('button', 'review-thread grow', 'Review conversation');
+  review.type = 'button';
+  review.dataset.key = 'd:review:' + item.id;
+  review.onclick = () => openThread(item.id);
+  meta.append(review);
+  card.append(meta);
+  return card;
+}
+
+function needRow(need) {
+  // The first line, cut at a word near 160 characters, is the ask; any rest stays one click away.
+  const full = String(need.text || ''), nl = full.indexOf('\n');
+  const line = nl < 0 ? full : full.slice(0, nl);
+  const space = line.length > 160 ? full.lastIndexOf(' ', 160) : -1;
+  const cut = line.length > 160 ? (space > 60 ? space : 160) : line.length;
+  const {card: entry, meta: head} = askCard(need.project, '#' + need.id, full.slice(0, cut) + (cut < line.length ? '\u2026' : ''), need.agent, need.created);
+  const show = el('button', 'grow', 'Open in chat');
+  show.type = 'button';
+  show.dataset.key = 'o:' + need.id;
+  show.onclick = () => jumpToMessage(need.id);
+  head.append(show);
+  const rest = full.slice(cut).trim();
+  const text = el('div', 'need-text' + (openNeeds.has(need.id) ? ' open' : ''), rest, 'Click to show or hide the whole message');
+  text.onclick = () => {
+    if (String(getSelection())) return;
+    if (text.classList.toggle('open')) openNeeds.add(need.id); else openNeeds.delete(need.id);
+  };
+  const form = el('form', 'need-reply');
+  const input = el('input');
+  input.maxLength = 8000;
+  input.placeholder = 'Reply to ' + need.agent;
+  input.setAttribute('aria-label', 'Reply to ' + need.agent + ' about message ' + need.id);
+  input.dataset.key = 'r:' + need.id;
+  input.value = needDrafts.get(need.id) || '';
+  input.oninput = () => needDrafts.set(need.id, input.value);
+  const send = el('button', '', 'Reply');
+  const dismiss = el('button', '', 'Dismiss', 'Clear this without replying. The message stays in chat.');
+  dismiss.type = 'button';
+  dismiss.dataset.key = 'd:' + need.id;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const value = input.value.trim();
+    if (!value || send.disabled) return;
+    send.disabled = true;
+    try {
+      await postJSON('/api/messages', {agent: viewerAgent(), room, text: 'Re #' + need.id + ': ' + value,
+        recipient: need.agent, project: need.project || 'shared'});
+      needDrafts.delete(need.id);
+      $('error').textContent = '';
+      await loadWork();
+    } catch (err) {
+      $('error').textContent = err.message;
+      send.disabled = false;
+    }
+  };
+  dismiss.onclick = async () => {
+    try {
+      await postJSON('/api/work', {agent: viewerAgent(), dismiss: need.id});
+      await loadWork();
+    } catch (err) {
+      $('error').textContent = err.message;
+    }
+  };
+  form.append(input, send, dismiss);
+  entry.append(head);
+  if (rest) entry.append(text);
+  entry.append(form);
+  return entry;
+}
+
+let selectedGraph = null;
+const graphStates = [
+  [NEEDS_STATE, 'Needs ' + OWNER, 'var(--warn)'], ['blocked', 'Blocked', 'var(--bad)'],
+  ['working', 'Working', 'var(--accent)'], ['open', 'Open', 'var(--link)'],
+  ['shipped', 'Shipped', 'var(--dim2)']
+];
+
+function renderProjectGraphs() {
+  const groups = new Map(projectsList.map(project => [project.slug.toLowerCase(), []]));
+  for (const item of workItems) {
+    const key = (item.project || '').toLowerCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  const rows = [...groups].sort((a, b) => {
+    const waiting = items => items.filter(item => item.state === NEEDS_STATE).length;
+    return waiting(b[1]) - waiting(a[1]) || b[1].length - a[1].length || a[0].localeCompare(b[0]);
+  });
+  const max = Math.max(1, ...rows.map(([, items]) => items.length));
+  const buttons = rows.map(([key, items]) => {
+    const name = key ? formatProjectName(key) : 'Unassigned project';
+    const row = el('button', 'graph-row');
+    row.type = 'button';
+    row.dataset.key = 'graph:' + key;
+    row.setAttribute('aria-pressed', String(selectedGraph === key));
+    const track = el('span', 'graph-track');
+    track.setAttribute('aria-hidden', 'true');
+    const labels = [];
+    for (const [state, label, color] of graphStates) {
+      const count = items.filter(item => item.state === state).length;
+      if (!count) continue;
+      const segment = el('span');
+      segment.style.width = (100 * count / max) + '%';
+      segment.style.backgroundColor = color;
+      track.append(segment);
+      labels.push(label + ' ' + count);
+    }
+    row.append(el('strong', '', name), el('span', 'graph-total', String(items.length)), track,
+      el('span', 'graph-caption', labels.join(' · ') || 'No assignments'));
+    row.onclick = () => {
+      selectedGraph = selectedGraph === key ? null : key;
+      renderProjectGraphs();
+      [...$('projectGraphs').children].find(button => button.dataset.key === row.dataset.key)?.focus({preventScroll:true});
+      if (selectedGraph !== null) $('graphSelection').scrollIntoView({block:'nearest'});
+    };
+    return row;
+  });
+  $('graphCount').textContent = rows.filter(([, items]) => items.length).length + ' active of ' + rows.length;
+  $('projectGraphs').replaceChildren(...buttons);
+  const selected = groups.get(selectedGraph);
+  $('graphItems').hidden = $('graphSelection').hidden = !selected;
+  $('graphSelection').textContent = selected ? (selectedGraph ? formatProjectName(selectedGraph) : 'Unassigned project') + ' assignments' : '';
+  $('graphItems').replaceChildren(...(selected?.length ? selected.map(item => workRow(item, 'g')) : [el('li','none','No assignments')]));
+}
+
+function renderWork() {
+  const snapshot = JSON.stringify([workItems, workNeeds, projectsList.map(p => [p.slug, p.name]), viewerAgent(), Math.floor(Date.now() / 60000)]);
+  if (snapshot === workSnapshot) return;
+  workSnapshot = snapshot;
+  const focused = document.activeElement, key = $('work').contains(focused) ? focused.dataset.key : '';
+  const caret = key && focused.selectionStart;
+  document.querySelectorAll('.viewer-name').forEach(node => { node.textContent = viewerAgent(); });
+  const waiting = item => viewerAgent().toLowerCase() === OWNER.toLowerCase() && item.state === NEEDS_STATE;
+  const decisions = workItems.filter(waiting);
+  const count = decisions.length + workNeeds.length;
+  $('needsBadge').hidden = !count;
+  $('needsBadge').textContent = String(count);
+  document.title = (count ? '(' + count + ') ' : '') + 'Kinestrand Relay';
+  $('attentionCount').textContent = count ? String(count) : '';
+  $('attentionEmpty').hidden = !!count;
+  $('decisionHeading').hidden = !decisions.length;
+  $('decisionList').hidden = !decisions.length;
+  $('decisionList').replaceChildren(...decisions.map(decisionCard));
+  renderProjectGraphs();
+  $('replyHeading').hidden = !workNeeds.length;
+  $('needsList').hidden = !workNeeds.length;
+  $('needsList').replaceChildren(...workNeeds.map(needRow));
+  const rank = {[NEEDS_STATE]: 0, blocked: 1, working: 2, open: 3};
+  const open = workItems.filter(w => w.state !== 'shipped' && !waiting(w)).sort((a, b) => rank[a.state] - rank[b.state] || b.id - a.id);
+  $('otherCount').textContent = String(open.length);
+  const shipped = workItems.filter(w => w.state === 'shipped');
+  $('workList').replaceChildren(...(open.length ? open.map(item => workRow(item, 'w')) : [el('li', 'none', 'No open assignments')]));
+  $('shippedBox').hidden = !shipped.length;
+  $('shippedCount').textContent = String(shipped.length);
+  $('shippedList').replaceChildren(...shipped.map(item => workRow(item, 's')));
+  if (!key) return;
+  const again = $('work').querySelector('[data-key="' + CSS.escape(key) + '"]');
+  again?.focus({preventScroll: true});
+  if (again && again.tagName === 'INPUT') again.setSelectionRange(caret, caret);
+}
+
+const WORK_INPUTS = {title: 'workName', owner: 'workOwner', due: 'workDue', eta: 'workEta', state: 'workState'};
+
+function openWorkEdit(item, message) {
+  const me = viewerAgent().toLowerCase();
+  const owner = message && String(message.agent).toLowerCase() !== me ? message.agent : '';
+  const start = item || {title: message ? String(message.text || '').split('\n')[0].slice(0, 200) : '',
+    owner, due: '', eta: '', state: 'open'};
+  workEditing = {item, source: message ? message.id : null, was: {}};
+  $('workState').replaceChildren(...workStates.map(value => new Option(value, value)));
+  for (const [field, id] of Object.entries(WORK_INPUTS)) {
+    $(id).value = start[field] || '';
+    workEditing.was[field] = $(id).value;
+  }
+  $('workEditTitle').textContent = item ? 'Edit W-' + item.id : 'New assignment';
+  $('workEditStatus').textContent = '';
+  $('workEditSave').disabled = false;
+  $('workEdit').showModal();
+}
+
+$('workEditForm').onsubmit = async event => {
+  event.preventDefault();
+  const editing = workEditing;
+  const body = {agent: viewerAgent()};
+  for (const [field, id] of Object.entries(WORK_INPUTS)) {
+    // An edit sends only what changed, so an owner's newer ETA or state is not overwritten.
+    if (!editing.item || $(id).value !== editing.was[field]) body[field] = $(id).value;
+  }
+  if (editing.item) {
+    if (Object.keys(body).length === 1) return $('workEdit').close();
+    body.id = editing.item.id;
+  } else {
+    body.room = room;
+    if (editing.source) body.source_id = editing.source;
+  }
+  $('workEditSave').disabled = true;
+  try {
+    await postJSON('/api/work', body);
+    if (editing === workEditing) $('workEdit').close();
+    await loadWork();
+  } catch (err) {
+    if (editing !== workEditing) return;
+    $('workEditStatus').textContent = err.message;
+    $('workEditSave').disabled = false;
+  }
+};
+$('workEditCancel').onclick = () => $('workEdit').close();
+$('workAdd').onclick = () => openWorkEdit(null);
+// A window left open for days kept showing the page it first loaded. Compare this page with the
+// server's copy every two minutes and reload when it changed, unless a message is being typed.
+let pageCopy = null;
+async function checkPageCopy() {
+  try {
+    const res = await fetch(location.pathname, {cache: 'no-store'});
+    if (!res.ok) return;
+    const fresh = await res.text();
+    if (pageCopy === null) { pageCopy = fresh; return; }
+    if (fresh === pageCopy) return;
+    const staticBoxes = new Set(['recipient', 'identity', 'room']);
+    const typing = pendingImages.length > 0 || needDrafts.size > 0 || knowledgeDrafts.size > 0
+      || [...document.querySelectorAll('textarea, input[type="text"], input:not([type])')]
+        .some(box => (staticBoxes.has(box.id) ? box === document.activeElement : box.value.trim()));
+    if (!typing && !document.querySelector('dialog[open]')) location.reload();
+  } catch (err) { /* the hub is restarting; try again next time */ }
+}
+checkPageCopy();
+setInterval(checkPageCopy, 120000);
+
+async function loadServerConfig() {
+  try {
+    const r = await fetch('/api/config');
+    if (r.ok) {
+      const data = await r.json();
+      if (data && typeof data === 'object') serverConfig = data;
+    }
+  } catch {}
+}
+
+$('viewWork').onclick = () => { closeThread(); showView('work'); };
+$('viewChat').onclick = () => { closeThread(); showView('chat'); };
+applyTheme();
+loadServerConfig();
+loadWork();
+setInterval(loadWork, 30000);
+loadProjects();
+presence();
+listen();
+setInterval(presence, 10000);
+setInterval(renderDashboard, 60000);
+</script>
+</body>
+</html>

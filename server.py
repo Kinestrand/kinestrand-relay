@@ -1,0 +1,1238 @@
+"""Local multi-agent chat hub. Python standard library only."""
+import argparse
+import base64
+import binascii
+import contextlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parent
+
+
+def load_config():
+    """Load optional JSON configuration from KINESTRAND_RELAY_CONFIG, AGENT_CHAT_CONFIG, or local-config.json."""
+    cfg_path = (
+        os.environ.get('KINESTRAND_RELAY_CONFIG', '').strip()
+        or os.environ.get('AGENT_CHAT_CONFIG', '').strip()
+    )
+    cfg = Path(cfg_path) if cfg_path else (ROOT / 'local-config.json')
+    try:
+        data = json.loads(cfg.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def load_owner():
+    """Who the hub answers to: env override, else "owner" in config, else Owner."""
+    name = (
+        os.environ.get('KINESTRAND_RELAY_OWNER', '').strip()
+        or os.environ.get('AGENT_CHAT_OWNER', '').strip()
+    )
+    if not name:
+        raw = load_config().get('owner', '')
+        name = raw.strip() if isinstance(raw, str) else ''
+    return name[:80] or 'Owner'
+
+
+def load_aliases():
+    """Optional mapping of canonical agent name (lowercase) -> tuple of lowercase aliases."""
+    raw = os.environ.get('KINESTRAND_RELAY_ALIASES', '').strip()
+    data = None
+    if raw:
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+    if data is None:
+        data = load_config().get('aliases')
+    if not isinstance(data, dict):
+        return {}
+    aliases = {}
+    for key, values in data.items():
+        if not isinstance(key, str) or not key.strip():
+            continue
+        if isinstance(values, str):
+            values = [values]
+        if isinstance(values, (list, tuple)):
+            cleaned = tuple(v.strip().lower() for v in values if isinstance(v, str) and v.strip())
+            if cleaned:
+                aliases[key.strip().lower()] = cleaned
+    return aliases
+
+
+def load_token():
+    """Optional bearer token protecting API, SSE, and upload endpoints."""
+    token = os.environ.get('KINESTRAND_RELAY_TOKEN', '').strip()
+    if not token:
+        raw = load_config().get('token', '')
+        token = raw.strip() if isinstance(raw, str) else ''
+    return token
+
+
+def codex_icons_enabled():
+    """Whether optional Codex CLI icon generation is enabled."""
+    env = os.environ.get('KINESTRAND_RELAY_ALLOW_CODEX_ICONS', '').strip().lower()
+    if env:
+        return env in ('1', 'true', 'yes')
+    return load_config().get('allow_codex_icons') is True
+
+
+OWNER_LABEL = load_owner()
+OWNER_NAME = OWNER_LABEL.lower()
+API_TOKEN = load_token()
+ALIASES = load_aliases()
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_UPLOAD_BODY = 12 * 1024 * 1024
+UPLOAD_ID = re.compile(r'^[0-9a-f]{32}\.(?:png|jpg|gif|webp)$')
+IMAGE_EXTENSIONS = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp'}
+MENTION_RE = re.compile(r'(?<![A-Za-z0-9_.-])@([A-Za-z0-9_.-]{1,80})(?![A-Za-z0-9_.-/(])')
+condition = threading.Condition()
+state_version = 0
+_registry_mtime = None
+_registry_lock = threading.Lock()
+SSE_SEM = threading.BoundedSemaphore(64)
+WAIT_SEM = threading.BoundedSemaphore(128)
+
+# Same visibility rule as messages(): broadcasts, messages to the viewer, and the viewer's own.
+VISIBLE = """(recipient='*' OR lower(recipient)=lower(?)
+    OR instr(',' || lower(recipient) || ',', ',' || lower(?) || ',') > 0 OR lower(agent)=lower(?))"""
+NEEDS_STATE = f'needs {OWNER_LABEL}'
+WORK_STATES = ('open', 'working', 'blocked', NEEDS_STATE, 'shipped')
+NEEDS_SECONDS = 72 * 3600
+# Lines an agent can put in an ordinary message to add or update a work row.
+WORK_NEW_RE = re.compile(r'^WORK:[ \t]*(\S[^\r\n]{0,199}?)[ \t]*\r?$', re.M)
+WORK_SET_RE = re.compile(r'^W-(\d{1,9})[ \t]+(state|eta)[ \t]*:[ \t]*([^\r\n]{0,80}?)[ \t]*\r?$', re.M | re.I)
+WORK_TAG_RE = re.compile(r'(?<![A-Za-z0-9_-])W-(\d{1,9})(?![A-Za-z0-9_])', re.I)
+# Parts of a title that change between repeats of one assignment: clock times, dates, @names and (1/2).
+WORK_VARIES_RE = re.compile(
+    r'\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z\b|[+-]\d{2}:?\d{2}\b)?)?\b'
+    r'|\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]\.?m\b\.?)?(?:\s+[ecmp][ds]?t\b)?'
+    r'|(?<![\w.])@[a-z][\w.-]*|\(\d+\s*/\s*\d+\)', re.I)
+
+
+# Agent icons from the signed-in Codex CLI: no API key is
+# read, stored or billed; the picture comes out of whoever's ChatGPT plan Codex is signed in to.
+ICON_LOCK = threading.Lock()  # One picture at a time for the whole hub.
+ICON_PROMPT = ('Use your image generation tool once. Do not write code or files, and do not run commands. '
+               'Create exactly one square image: a chat avatar icon. Theme: {what}. One subject, centered, filling most '
+               'of the frame, bold simple shapes that stay readable at 32 pixels. No text, no watermark, no border. '
+               'Flat solid background color that fills the whole square.')
+
+
+def find_codex():
+    here = Path.cwd().resolve()
+    root = ROOT.resolve()
+    names = ('codex.exe', 'codex.cmd') if os.name == 'nt' else ('codex',)
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            parent = Path(found).resolve().parent
+            if parent not in (here, root):  # never a codex sitting in the hub's or cwd's folder
+                return found
+    if os.name == 'nt':
+        appdata = os.environ.get('APPDATA', '').strip()
+        if appdata:
+            npm = Path(appdata) / 'npm' / 'codex.cmd'
+            if npm.is_file() and npm.resolve().parent not in (here, root):
+                return str(npm)
+    return ''
+
+
+def run_codex(codex, args, text, cwd, timeout):
+    # User text goes through stdin only; the arguments are fixed. API keys are dropped so Codex can only use its sign-in.
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ('OPENAI_API_KEY', 'CODEX_API_KEY')}
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    proc = subprocess.Popen([codex, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            cwd=cwd, env=env, creationflags=flags)
+    try:
+        out, _ = proc.communicate(text.encode('utf-8'), timeout=timeout)
+        return proc.returncode == 0, out.decode('utf-8', 'replace')
+    except subprocess.TimeoutExpired:
+        if os.name == 'nt':  # a .cmd starts cmd, node and codex: end the whole tree
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True, creationflags=flags)
+        proc.kill()
+        proc.communicate()
+        return False, ''
+
+
+def newest_icon(out, since):
+    found = re.search(r'"thread_id"\s*:\s*"([A-Za-z0-9_-]+)"', out)
+    if not found:
+        return None
+    # Only this run's folder, so another Codex session's picture is never taken.
+    folder = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'generated_images' / found.group(1)
+    if not folder.is_dir():
+        return None
+    pictures = [f for f in folder.iterdir() if f.suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp')
+                and 0 < f.stat().st_size <= 8 * 1024 * 1024 and f.stat().st_mtime >= since]
+    return max(pictures, key=lambda f: f.stat().st_mtime) if pictures else None
+
+
+def generate_icon(what):
+    what = ' '.join(str(what or '').split())
+    if not 1 <= len(what) <= 300:
+        raise ValueError('Describe the icon in 1 to 300 characters')
+    codex = find_codex()
+    if not codex:
+        raise ValueError('Codex is not installed on this computer, so there is nothing to generate with. Use Choose image.')
+    if not ICON_LOCK.acquire(blocking=False):
+        raise ValueError('Another icon is being generated. Try again in a minute.')
+    try:
+        with tempfile.TemporaryDirectory(prefix='agent-chat-icon-') as work:
+            ok, out = run_codex(codex, ['login', 'status'], '', work, 30)
+            if not ok or 'using ChatGPT' not in out:
+                raise ValueError('Codex is not signed in with ChatGPT. Run "codex login" once, then try again.')
+            since = time.time() - 2
+            ok, out = run_codex(codex, ['exec', '--json', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
+                                        '--sandbox', 'read-only', '-c', 'features.shell_tool=false', '-'],
+                                ICON_PROMPT.format(what=what), work, 300)
+        picture = newest_icon(out, since)
+        if not picture:
+            raise ValueError('ChatGPT did not return an image. Check your plan limit and update Codex.')
+        kind = {'.png': 'png', '.webp': 'webp'}.get(picture.suffix.lower(), 'jpeg')
+        return 'data:image/' + kind + ';base64,' + base64.b64encode(picture.read_bytes()).decode('ascii')
+    finally:
+        ICON_LOCK.release()
+
+
+class FastThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+@contextlib.contextmanager
+def connect():
+    db = sqlite3.connect(ROOT / 'chat.sqlite3', timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute('PRAGMA busy_timeout=5000')
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def init_db():
+    with connect() as db:
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('PRAGMA synchronous=NORMAL')
+        db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS messages(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                room TEXT,
+                agent TEXT,
+                text TEXT,
+                created REAL,
+                recipient TEXT DEFAULT '*',
+                project TEXT DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS room_cursor ON messages(room, id);
+            CREATE TABLE IF NOT EXISTS agents(name TEXT PRIMARY KEY, seen REAL);
+            CREATE TABLE IF NOT EXISTS projects(
+                slug TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                paths TEXT DEFAULT '',
+                updated REAL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS projects_by_slug_nocase ON projects(slug COLLATE NOCASE);
+            CREATE TABLE IF NOT EXISTS project_notes(
+                id INTEGER PRIMARY KEY, project TEXT NOT NULL, agent TEXT NOT NULL,
+                title TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS notes_by_project ON project_notes(project, id);
+            CREATE TABLE IF NOT EXISTS room_state(
+                room TEXT PRIMARY KEY,
+                project TEXT DEFAULT 'shared',
+                updated_by TEXT DEFAULT '',
+                updated REAL DEFAULT 0
+            );
+            """
+        )
+        db.execute('BEGIN IMMEDIATE')
+        cols = {r['name'] for r in db.execute('PRAGMA table_info(messages)')}
+        if 'recipient' not in cols:
+            db.execute("ALTER TABLE messages ADD COLUMN recipient TEXT DEFAULT '*'")
+        # Count visible rows and find assignments without reading message bodies.
+        db.execute('CREATE INDEX IF NOT EXISTS message_routing ON messages(room, id, recipient, agent)')
+        if 'project' not in cols:
+            db.execute("ALTER TABLE messages ADD COLUMN project TEXT DEFAULT ''")
+        if 'attachments' not in cols:
+            db.execute("ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'")
+        db.execute('CREATE TABLE IF NOT EXISTS uploads(id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, created REAL NOT NULL)')
+        db.execute("""CREATE TABLE IF NOT EXISTS work(id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL,
+            title TEXT NOT NULL, owner TEXT NOT NULL DEFAULT '', due TEXT NOT NULL DEFAULT '',
+            eta TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'open', source_id INTEGER,
+            updated REAL NOT NULL, updated_by TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '')""")
+        if 'project' not in {r['name'] for r in db.execute('PRAGMA table_info(work)')}:
+            db.execute("ALTER TABLE work ADD COLUMN project TEXT NOT NULL DEFAULT ''")
+            db.execute("""UPDATE work SET project=COALESCE((SELECT project FROM messages
+                          WHERE messages.id=work.source_id AND messages.room=work.room), '')""")
+        db.execute('CREATE TABLE IF NOT EXISTS needs_done(message_id INTEGER PRIMARY KEY, created REAL NOT NULL)')
+        # Repeat WORK: messages, so they show in the row they updated.
+        db.execute('CREATE TABLE IF NOT EXISTS work_posts(work_id INTEGER NOT NULL, message_id INTEGER NOT NULL, '
+                   'PRIMARY KEY(work_id, message_id))')
+        sync_registry_projects(db, force=True)
+
+
+
+def image_matches(raw, mime):
+    """Accept raster image containers only; SVG and HTML are never served."""
+    if mime == 'image/png':
+        if not raw.startswith(b'\x89PNG\r\n\x1a\n'):
+            return False
+        pos, saw_header, saw_data = 8, False, False
+        while pos + 12 <= len(raw):
+            length = int.from_bytes(raw[pos:pos + 4], 'big')
+            kind = raw[pos + 4:pos + 8]
+            end = pos + 12 + length
+            if end > len(raw):
+                return False
+            payload = raw[pos + 8:pos + 8 + length]
+            crc = int.from_bytes(raw[pos + 8 + length:end], 'big')
+            if zlib.crc32(kind + payload) & 0xffffffff != crc:
+                return False
+            if not saw_header:
+                if kind != b'IHDR' or length != 13:
+                    return False
+                width, height = struct.unpack('>II', payload[:8])
+                if not width or not height or width * height > 100_000_000:
+                    return False
+                saw_header = True
+            if kind == b'IDAT':
+                saw_data = True
+            if kind == b'IEND':
+                return length == 0 and end == len(raw) and saw_data
+            pos = end
+        return False
+    if mime == 'image/jpeg':
+        return len(raw) >= 12 and raw.startswith(b'\xff\xd8\xff') and raw.endswith(b'\xff\xd9')
+    if mime == 'image/gif':
+        return (len(raw) >= 14 and raw[:6] in (b'GIF87a', b'GIF89a')
+                and int.from_bytes(raw[6:8], 'little') > 0
+                and int.from_bytes(raw[8:10], 'little') > 0 and raw[-1:] == b';')
+    if mime == 'image/webp':
+        return (len(raw) >= 20 and raw[:4] == b'RIFF' and raw[8:12] == b'WEBP'
+                and int.from_bytes(raw[4:8], 'little') + 8 == len(raw)
+                and raw[12:16] in (b'VP8 ', b'VP8L', b'VP8X'))
+    return False
+
+
+def upload_data(row, include_local_path=False):
+    item = dict(row)
+    item['url'] = '/uploads/' + item['id']
+    if include_local_path:
+        item['local_path'] = str((ROOT / 'uploads' / item['id']).resolve())
+    return item
+
+
+def message_data(row, include_local_path=False):
+    item = dict(row)
+    attachments = json.loads(item.get('attachments') or '[]')
+    if not include_local_path:
+        attachments = [{k: v for k, v in att.items() if k != 'local_path'} for att in attachments]
+    item['attachments'] = attachments
+    return item
+
+
+def save_upload(data, include_local_path=False):
+    name, mime, encoded = data.get('name'), data.get('type'), data.get('data')
+    if not isinstance(name, str) or not name.strip() or len(name) > 240:
+        raise ValueError('Image name required, up to 240 characters')
+    if mime not in IMAGE_EXTENSIONS or not isinstance(encoded, str):
+        raise ValueError('PNG, JPEG, GIF or WebP image required')
+    if len(encoded) > ((MAX_IMAGE_BYTES + 2) // 3) * 4:
+        raise ValueError('Image must be 8 MB or smaller')
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError('Invalid image encoding') from exc
+    if not raw or len(raw) > MAX_IMAGE_BYTES:
+        raise ValueError('Image must be between 1 byte and 8 MB')
+    if not image_matches(raw, mime):
+        raise ValueError('Image contents do not match its type')
+    name = name.replace('\\', '/').rsplit('/', 1)[-1]
+    name = ''.join(c for c in name if ord(c) >= 32 and ord(c) != 127).strip()[:160] or 'image'
+    ident = secrets.token_hex(16) + IMAGE_EXTENSIONS[mime]
+    folder = ROOT / 'uploads'
+    folder.mkdir(exist_ok=True)
+    target = folder / ident
+    try:
+        with target.open('xb') as f:
+            f.write(raw)
+        with connect() as db:
+            db.execute('INSERT INTO uploads(id,name,type,size,created) VALUES(?,?,?,?,?)',
+                       (ident, name, mime, len(raw), time.time()))
+            row = db.execute('SELECT * FROM uploads WHERE id=?', (ident,)).fetchone()
+        return upload_data(row, include_local_path=include_local_path)
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def selected_uploads(db, values, include_local_path=False):
+    if not isinstance(values, list) or len(values) > 4:
+        raise ValueError('Up to four attachment IDs are allowed')
+    result = []
+    for ident in values:
+        if not isinstance(ident, str) or not UPLOAD_ID.fullmatch(ident):
+            raise ValueError('Invalid attachment ID')
+        row = db.execute('SELECT * FROM uploads WHERE id=?', (ident,)).fetchone()
+        if row is None or not (ROOT / 'uploads' / ident).is_file():
+            raise ValueError('Attachment not found; upload it again')
+        if ident not in {item['id'] for item in result}:
+            result.append(upload_data(row, include_local_path=include_local_path))
+    return result
+
+
+def registry_path():
+    custom = (
+        os.environ.get('KINESTRAND_RELAY_PROJECTS_FILE', '').strip()
+        or os.environ.get('AGENT_CHAT_PROJECTS_FILE', '').strip()
+    )
+    if custom:
+        return Path(custom)
+    wiki_home = os.environ.get('AGENTWIKI_HOME', '').strip()
+    if wiki_home:
+        return Path(wiki_home) / 'wiki' / 'projects' / 'README.md'
+    return None
+
+
+def parse_registry_projects(path):
+    entries = [
+        ('shared', 'Shared / General', ''),
+        ('kinestrand-relay', 'Kinestrand Relay', ''),
+    ]
+    if path is None or not path.is_file():
+        return entries
+    try:
+        text = path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return entries
+    in_block = False
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if 'REGISTRY:START' in line:
+            in_block = True
+            continue
+        if 'REGISTRY:END' in line:
+            break
+        if not in_block or not line.startswith('|'):
+            continue
+        parts = [p.strip() for p in line.strip('|').split('|')]
+        if len(parts) < 3 or parts[0].lower() == 'slug' or set(parts[0]) <= {'-', ':', ' '}:
+            continue
+        slug, name, paths = parts[0], parts[1], parts[2]
+        if slug:
+            entries.append((slug, name or slug, paths))
+    return entries
+
+
+def sync_registry_projects(db, force=False):
+    global _registry_mtime
+    path = registry_path()
+    try:
+        mtime = path.stat().st_mtime if path is not None and path.is_file() else -1.0
+    except OSError:
+        mtime = -1.0
+    with _registry_lock:
+        if not force and _registry_mtime == mtime:
+            return
+        now = time.time()
+        for slug, name, paths in parse_registry_projects(path):
+            db.execute(
+                """
+                INSERT INTO projects(slug, name, paths, updated) VALUES(?, ?, ?, ?)
+                ON CONFLICT(slug) DO UPDATE SET name=excluded.name, paths=excluded.paths, updated=excluded.updated
+                """,
+                (slug, name, paths, now),
+            )
+        _registry_mtime = mtime
+
+
+def list_projects_data(db, room):
+    projects = [
+        dict(r)
+        for r in db.execute(
+            'SELECT slug, name, paths, updated FROM projects ORDER BY CASE WHEN slug="shared" THEN 0 ELSE 1 END, lower(name)'
+        )
+    ]
+    return projects, active_project_for_room(db, room)
+
+
+def active_project_for_room(db, room):
+    state = db.execute('SELECT project, updated_by, updated FROM room_state WHERE room=?', (room,)).fetchone()
+    slug = state['project'] if state and state['project'] else 'shared'
+    project = db.execute('SELECT slug, name, paths FROM projects WHERE slug=? COLLATE NOCASE', (slug,)).fetchone()
+    active = dict(project) if project else {'slug': slug, 'name': slug, 'paths': ''}
+    newest = db.execute('SELECT MAX(id) FROM project_notes WHERE project=?', (active['slug'],)).fetchone()[0]
+    return {**active, 'room': room, 'updated_by': state['updated_by'] if state else '',
+            'updated': state['updated'] if state else 0, 'latest_note_id': newest or 0}
+
+
+def agents_data(db):
+    rows = [dict(r) for r in db.execute('SELECT * FROM agents ORDER BY name')]
+    now = time.time()
+    return [{**r, 'online': now - r['seen'] < 35} for r in rows]
+
+
+def resolve_recipient(db, recipient, text):
+    known = [r['name'] for r in db.execute('SELECT name FROM agents')]
+    known_lower = {n.lower(): n for n in known}
+
+    def canonical(name):
+        return known_lower.get(name.lower(), name)
+
+    raw_recipient = (recipient or '*').strip()
+    if raw_recipient != '*':
+        parts = [p.strip().lstrip('@') for p in raw_recipient.split(',') if p.strip().lstrip('@')]
+        if any(p == '*' for p in parts):
+            return '*'
+        if not parts:
+            raise ValueError('Recipient must be * or agent name(s)')
+        resolved = []
+        for p in parts:
+            c = canonical(p)
+            if c not in resolved:
+                resolved.append(c)
+        return ','.join(resolved)
+
+    # Leading consecutive @mentions are allowed even for not-yet-seen agents.
+    leading_end = len(text) - len(text.lstrip())
+    targets = []
+    for match in MENTION_RE.finditer(text):
+        token = match.group(1).rstrip('.,:;!?')
+        if not token:
+            continue
+        low = token.lower()
+        if low in ('all', 'everyone'):
+            return '*'
+        is_leading = match.start() == leading_end
+        if is_leading:
+            after_pos = match.end()
+            while after_pos < len(text) and text[after_pos] in ' ,;\t':
+                after_pos += 1
+            leading_end = after_pos
+        if low in known_lower:
+            name = known_lower[low]
+        elif is_leading:
+            name = token
+        else:
+            continue
+        if name not in targets:
+            targets.append(name)
+    return ','.join(targets) if targets else '*'
+
+
+EVERYONE_RE = re.compile(r'(?<![\w@.-])@(?:all|everyone)(?![\w-]|\.+[\w-])', re.IGNORECASE)
+
+
+def message_page(room, after, agent, limit=None, tail=False, include_local_path=False):
+    aliases = ALIASES.get(agent.lower(), ())
+    seen = ''.join(" OR instr(',' || lower(recipient) || ',', ?) > 0" for _ in aliases)
+    where = f'FROM messages WHERE room=? AND id>? AND ({VISIBLE}{seen})'
+    params = (room, after, agent, agent, agent, *(f',{a},' for a in aliases))
+    order = 'DESC' if tail else 'ASC'
+    with connect() as db:
+        db.execute('BEGIN')  # page, counts and assignment IDs must describe the same snapshot
+        rows = [message_data(r, include_local_path=include_local_path) for r in db.execute(
+            f'SELECT * {where} ORDER BY id {order} LIMIT ?', (*params, limit or 500))]
+        if tail:
+            rows.reverse()
+        page = {'messages': rows, 'cursor': rows[-1]['id'] if rows else after,
+                'active_project': active_project_for_room(db, room)}
+        if limit is None:
+            return page
+        # A short page already contains every visible row. Only full pages need a count.
+        total = len(rows)
+        if total == limit:
+            total = db.execute(f'SELECT count(*) {where}', params).fetchone()[0]
+        candidates = rows
+        if total > limit:
+            page['skipped' if tail else 'more'] = total - limit
+            candidates = db.execute(f"SELECT id, agent, recipient, text {where} AND lower(agent)=? "
+                                    "AND (recipient!='*' OR text LIKE '%@all%' OR text LIKE '%@everyone%') "
+                                    "ORDER BY id", [*params, OWNER_NAME])
+        me = agent.lower()
+        directed = [r['id'] for r in candidates if me != OWNER_NAME and str(r['agent']).lower() == OWNER_NAME
+                    and ({me, *aliases} & {name.strip().lower() for name in str(r['recipient']).split(',')}
+                         or (r['recipient'] == '*' and EVERYONE_RE.search(r['text'])))]
+        page.update(directed_from_user=directed, action_required=bool(directed))
+        return page
+
+
+def messages(room, after, agent, include_local_path=False):
+    page = message_page(room, after, agent, include_local_path=include_local_path)
+    return page['messages'], page['active_project']
+
+
+def note_field(data, key, maximum):
+    value = data.get(key)
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= maximum:
+        raise ValueError(f'{key} must contain 1 to {maximum} characters')
+    return value.strip()
+
+
+def note_project(db, project):
+    row = db.execute('SELECT slug FROM projects WHERE slug=? COLLATE NOCASE', (project,)).fetchone()
+    if row is None:
+        raise ValueError('Choose a registered project')
+    return row['slug']
+
+
+def publish_note(data):
+    room = note_field({'room': data.get('room', 'general')}, 'room', 80)
+    agent = note_field(data, 'agent', 80)
+    project = note_field(data, 'project', 80)
+    title = note_field(data, 'title', 160)
+    body = note_field(data, 'body', 8000)
+    created = time.time()
+    with connect() as db:
+        project = note_project(db, project)
+        cur = db.execute('INSERT INTO project_notes(project, agent, title, body, created) VALUES(?,?,?,?,?)',
+                         (project, agent, title, body, created))
+        ident = cur.lastrowid
+        db.execute("INSERT INTO messages(room, agent, text, created, recipient, project) VALUES(?,?,?,?, '*', ?)",
+                   (room, agent, f'Published project note #{ident}: {title}', created, project))
+    bump_state()
+    return dict(id=ident, project=project, agent=agent, title=title, body=body, created=created)
+
+
+def when(value):
+    """'' or a local date and time such as 2026-01-31T17:00. Nothing else is stored."""
+    value = value.strip()
+    if not value or value.lower() == 'unknown':
+        return ''
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}', value):
+        raise ValueError('Use a date and time like 2026-01-31 17:00')
+    value = value.replace(' ', 'T')
+    time.strptime(value, '%Y-%m-%dT%H:%M')
+    return value
+
+
+def work_state(value):
+    for state in WORK_STATES:
+        if state.lower() == value.strip().lower():
+            return state
+    raise ValueError('State must be one of: ' + ', '.join(WORK_STATES))
+
+
+def work_key(title):
+    # + and # stay so that C++ and C# are different work.
+    return ' '.join(re.findall(r'[\w+#]+', WORK_VARIES_RE.sub(' ', title).lower()))
+
+
+def repeated_row(db, room, owner, project, title, closing=()):
+    """The row a WORK: line repeats: one it numbers (W-3), or an unshipped one with the same wording."""
+    rows = db.execute('SELECT id,title,state,project FROM work WHERE room=? AND lower(owner)=lower(?) ORDER BY id DESC',
+                      (room, owner)).fetchall()
+    tag = WORK_TAG_RE.match(title)
+    if tag:
+        numbered = next((r['id'] for r in rows if r['id'] == int(tag[1])), None)
+        if numbered is not None:
+            return numbered
+    key = work_key(title)
+    return next((r['id'] for r in rows if key and r['state'] != 'shipped' and r['id'] not in closing
+                 and r['project'].lower() == project.lower() and work_key(r['title']) == key), None)
+
+
+def apply_work_lines(db, room, name, project, text, message_id):
+    """Add or update work rows from lines in a posted message. Returns the row numbers of its WORK: lines."""
+    touched, now = [], time.time()
+    is_viewer = name.lower() == OWNER_NAME
+    owner = '' if is_viewer else name
+    for line in list(WORK_NEW_RE.finditer(text))[:5]:
+        title = line[1]
+        # A row this message ships above the WORK: line is finished, so the line starts new work.
+        closing = {int(n) for n, field, value in WORK_SET_RE.findall(text[:line.start()])
+                   if field.lower() == 'state' and value.lower() == 'shipped'}
+        ident = repeated_row(db, room, owner, project, title, closing)
+        if ident is None:
+            ident = db.execute(
+                'INSERT INTO work(room,project,title,owner,state,source_id,updated,updated_by) VALUES(?,?,?,?,?,?,?,?)',
+                (room, project, title, owner, 'open' if is_viewer else 'working', message_id, now, name)).lastrowid
+        else:
+            db.execute('INSERT OR IGNORE INTO work_posts(work_id,message_id) VALUES(?,?)', (ident, message_id))
+            db.execute('UPDATE work SET updated=?, updated_by=? WHERE id=?', (now, name, ident))
+        if ident not in touched:
+            touched.append(ident)
+    for ident, field, value in WORK_SET_RE.findall(text):
+        row = db.execute('SELECT owner FROM work WHERE id=? AND room=?', (int(ident), room)).fetchone()
+        if row is None or not (is_viewer or row['owner'].lower() == name.lower()):
+            continue
+        field = field.lower()
+        try:
+            value = work_state(value) if field == 'state' else when(value)
+        except ValueError:
+            continue  # An unreadable line stays an ordinary chat line.
+        db.execute(f'UPDATE work SET {field}=?, updated=?, updated_by=? WHERE id=?',  # field is 'state' or 'eta'
+                   (value, now, name, int(ident)))
+    return touched
+
+
+def needs_viewer(db, room, viewer):
+    """Questions to the viewer from the last 72 hours that are neither answered nor dismissed."""
+    me = re.escape(viewer)
+    mention = re.compile(rf'(?<![A-Za-z0-9_.-])@{me}(?![A-Za-z0-9_-])', re.I)
+    opening = re.compile(rf'^(?:[\w.-]+:\s*)?@?{me}[,:]', re.I)
+    marker = re.compile(rf'^Needs {me}:', re.I | re.M)
+    done = {r['message_id'] for r in db.execute('SELECT message_id FROM needs_done')}
+    pending = {}
+    rows = db.execute(f'SELECT id,agent,text,created,recipient,project FROM messages '
+                      f'WHERE room=? AND created>? AND {VISIBLE} ORDER BY id',
+                      (room, time.time() - NEEDS_SECONDS, viewer, viewer, viewer))
+    for row in rows:
+        text, sender = row['text'] or '', row['agent'] or ''
+        to = [p.strip().lower() for p in (row['recipient'] or '*').split(',')]
+        if sender.lower() == viewer.lower():
+            # Naming message numbers answers only those; otherwise writing to an agent answers all of theirs.
+            named = {int(n) for n in re.findall(r'#(\d{1,9})(?!\d)', text)} & pending.keys()
+            for ident, item in list(pending.items()):
+                name = item['agent']
+                if ident in named or not named and (
+                        name.lower() in to
+                        or re.search(rf'(?<![A-Za-z0-9_.-])@{re.escape(name)}(?![A-Za-z0-9_-])', text, re.I)):
+                    del pending[ident]
+            continue
+        asked = viewer.lower() in to or mention.search(text) or opening.search(text)
+        if marker.search(text) or (asked and '?' in re.sub(r'https?://\S+', '', text)):
+            pending[row['id']] = dict(row)
+    return [item for ident, item in sorted(pending.items(), reverse=True) if ident not in done]
+
+
+def work_data(room, viewer):
+    with connect() as db:
+        work = [dict(r) for r in db.execute('SELECT * FROM work WHERE room=? ORDER BY id DESC', (room,))]
+        threads = {w['id']: [] for w in work}
+        sources = {}
+        for w in work:
+            if w['source_id']:
+                sources.setdefault(w['source_id'], []).append(w['id'])
+        for r in db.execute('SELECT p.work_id,p.message_id FROM work_posts p JOIN work w ON w.id=p.work_id '
+                            'WHERE w.room=?', (room,)):
+            sources.setdefault(r['message_id'], []).append(r['work_id'])
+        if work:
+            marks = ','.join('?' * len(sources)) or 'NULL'
+            # Scans tagged messages on each load; add a link table if a room grows large.
+            for row in db.execute(f"SELECT id,agent,text,created FROM messages WHERE room=? AND {VISIBLE} "
+                                  f"AND (text LIKE '%W-%' OR id IN ({marks})) ORDER BY id",
+                                  (room, viewer, viewer, viewer, *sources)):
+                found = {int(n) for n in WORK_TAG_RE.findall(row['text'] or '')}
+                found.update(sources.get(row['id'], []))
+                for ident in found & threads.keys():
+                    threads[ident].append(row)
+        for w in work:
+            posts = threads[w['id']]
+            own = [p for p in posts if p['agent'].lower() == w['owner'].lower()]
+            latest = (own or posts or [None])[-1]
+            w['thread'] = [p['id'] for p in posts]
+            w['latest'] = latest and {'id': latest['id'], 'agent': latest['agent'],
+                                      'text': (latest['text'] or '')[:300], 'created': latest['created']}
+            spoke = own[-1]['created'] if own else 0
+            w['heard'] = max(w['updated'], spoke)
+            # Someone else editing the row is not word from the owner.
+            w['owner_heard'] = max(spoke, w['updated'] if w['updated_by'].lower() == w['owner'].lower() else 0)
+        return {'work': work, 'needs': needs_viewer(db, room, viewer), 'states': WORK_STATES}
+
+
+def edit_work(data):
+    """Add or change one work row, or dismiss one question. Messages are never changed."""
+    who = data.get('agent')
+    if not isinstance(who, str) or not 1 <= len(who.strip()) <= 80:
+        raise ValueError('Agent name required, up to 80 characters')
+    now = time.time()
+    # Names are labels, so this stops mistakes rather than impostors.
+    is_viewer = who.strip().lower() == OWNER_NAME
+    if ('dismiss' in data or 'due' in data) and not is_viewer:
+        raise ValueError(f'Only {OWNER_LABEL} can dismiss a question or set a deadline')
+    if 'dismiss' in data:
+        if type(data['dismiss']) is not int:
+            raise ValueError('Message number required')
+        with connect() as db:
+            db.execute('INSERT OR REPLACE INTO needs_done(message_id,created) VALUES(?,?)', (data['dismiss'], now))
+        return {'dismissed': data['dismiss']}
+    limits = {'title': 200, 'owner': 80, 'due': 16, 'eta': 16, 'state': max(20, len(NEEDS_STATE))}
+    fields = {k: data[k] for k in limits if k in data}
+    for key, value in fields.items():
+        if not isinstance(value, str) or len(value) > limits[key]:
+            raise ValueError(f'Invalid work field: {key}')
+        fields[key] = when(value) if key in ('due', 'eta') else work_state(value) if key == 'state' else value.strip()
+    if 'title' in fields and not fields['title']:
+        raise ValueError('Title required')
+    ident, source = data.get('id'), data.get('source_id')
+    with connect() as db:
+        if ident is None:
+            room = data.get('room', 'general')
+            if not isinstance(room, str) or not 1 <= len(room) <= 80 or 'title' not in fields:
+                raise ValueError('Room and title required')
+            if source is None:
+                project = active_project_for_room(db, room)['slug']
+            else:
+                message = type(source) is int and db.execute(
+                    'SELECT project FROM messages WHERE id=? AND room=?', (source, room)).fetchone()
+                if not message:
+                    raise ValueError('Message not found in this room')
+                project = message['project'] or ''
+            row = {**fields, 'room': room, 'project': project, 'source_id': source, 'updated': now, 'updated_by': who.strip()}
+            ident = db.execute(f"INSERT INTO work({','.join(row)}) VALUES({','.join('?' * len(row))})",
+                               tuple(row.values())).lastrowid
+        else:
+            if type(ident) is not int or not fields:
+                raise ValueError('Work number and changes required')
+            held = db.execute('SELECT owner FROM work WHERE id=?', (ident,)).fetchone()
+            if held and not (is_viewer or held['owner'].lower() == who.strip().lower()):
+                raise ValueError(f'Only the owner or {OWNER_LABEL} can change this assignment')
+            row = {**fields, 'updated': now, 'updated_by': who.strip()}
+            if not db.execute(f"UPDATE work SET {','.join(k + '=?' for k in row)} WHERE id=?",
+                              (*row.values(), ident)).rowcount:
+                raise ValueError('Work row not found')
+        return {'work': dict(db.execute('SELECT * FROM work WHERE id=?', (ident,)).fetchone())}
+
+
+def bump_state():
+    global state_version
+    with condition:
+        state_version += 1
+        condition.notify_all()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def setup(self):
+        super().setup()
+        try:
+            self.connection.settimeout(15)
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, data, status=200, close=False):
+        body = json.dumps(data).encode('utf-8')
+        if close:
+            self.close_connection = True
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Cache-Control', 'no-store')
+        if close:
+            self.send_header('Connection', 'close')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def allowed(self):
+        host = self.headers.get('Host', '')
+        origin = self.headers.get('Origin')
+        port = self.server.server_port
+        return host in {f'127.0.0.1:{port}', f'localhost:{port}', f'[::1]:{port}'} and (
+            not origin or origin in {f'http://127.0.0.1:{port}', f'http://localhost:{port}', f'http://[::1]:{port}'}
+        )
+
+    def authorized(self, query=None):
+        if not API_TOKEN:
+            return True
+        auth = self.headers.get('Authorization', '')
+        if auth.startswith('Bearer ') and hmac.compare_digest(auth[7:].strip(), API_TOKEN):
+            return True
+        if query:
+            token = query.get('token', [''])[0]
+            if token and hmac.compare_digest(token, API_TOKEN):
+                return True
+        return False
+
+    def wants_local_paths(self):
+        return self.headers.get('X-Relay-Local-Paths') == '1'
+
+    def do_GET(self):
+        if not self.allowed():
+            return self.reply({'error': 'Local requests only'}, 403, close=True)
+        url = urlparse(self.path)
+        q = parse_qs(url.query)
+        if url.path not in ('/', '/favicon.svg') and not self.authorized(q if url.path in ('/events',) or url.path.startswith('/uploads/') else None):
+            return self.reply({'error': 'Unauthorized'}, 401, close=True)
+        room = q.get('room', ['general'])[0]
+        agent = q.get('agent', [OWNER_LABEL])[0]
+        try:
+            after = max(0, int(q.get('after', ['0'])[0]))
+            wait = min(25.0, max(0.0, float(q.get('wait', ['0'])[0])))
+        except ValueError:
+            return self.reply({'error': 'Invalid cursor or timeout'}, 400)
+
+        try:
+            if url.path == '/':
+                escaped_owner = (
+                    json.dumps(OWNER_LABEL)[1:-1]
+                    .replace("'", '\\u0027')
+                    .replace('<', '\\u003c')
+                    .replace('>', '\\u003e')
+                    .replace('&', '\\u0026')
+                ).encode('ascii', 'backslashreplace')
+                body = (ROOT / 'index.html').read_bytes().replace(b'__OWNER_NAME__', escaped_owner)
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Frame-Options', 'DENY')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header(
+                    'Content-Security-Policy',
+                    "default-src 'self'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; "
+                    "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                )
+                self.end_headers()
+                self.wfile.write(body)
+            elif url.path == '/favicon.svg':
+                icon_path = ROOT / 'assets' / 'kinestrand-relay-icon.svg'
+                if not icon_path.is_file():
+                    return self.reply({'error': 'Not found'}, 404)
+                body = icon_path.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/svg+xml; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Content-Security-Policy', 'sandbox')
+                self.send_header('Cache-Control', 'public, max-age=86400')
+                self.end_headers()
+                self.wfile.write(body)
+            elif url.path == '/api/config':
+                self.reply({
+                    'name': 'Kinestrand Relay',
+                    'owner': OWNER_LABEL,
+                    'codex_icons': bool(codex_icons_enabled() and find_codex()),
+                })
+            elif url.path.startswith('/uploads/'):
+                ident = url.path.removeprefix('/uploads/')
+                if not UPLOAD_ID.fullmatch(ident):
+                    return self.reply({'error': 'Not found'}, 404)
+                with connect() as db:
+                    upload = db.execute('SELECT * FROM uploads WHERE id=?', (ident,)).fetchone()
+                target = ROOT / 'uploads' / ident
+                if upload is None or not target.is_file():
+                    return self.reply({'error': 'Not found'}, 404)
+                body = target.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', upload['type'])
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Content-Disposition', 'inline')
+                self.send_header('Cache-Control', 'private, max-age=86400')
+                self.end_headers()
+                self.wfile.write(body)
+            elif url.path == '/api/knowledge':
+                try:
+                    before = int(q.get('before', [2**63 - 1])[0])
+                    if not 1 <= before < 2**63:
+                        raise ValueError('Invalid before cursor')
+                    with connect() as db:
+                        project = note_project(db, q.get('project', [''])[0])
+                        rows = db.execute('SELECT * FROM project_notes WHERE project=? AND id<? ORDER BY id DESC LIMIT 21',
+                                          (project, before)).fetchall()
+                except ValueError as exc:
+                    return self.reply({'error': str(exc)}, 400)
+                self.reply({'entries': [dict(row) for row in rows[:20]], 'more': len(rows) > 20})
+            elif url.path == '/api/work':
+                self.reply(work_data(room, agent))
+            elif url.path == '/api/messages':
+                try:
+                    limit = int(q['limit'][0]) if 'limit' in q else None
+                    tail = q.get('tail', ['0'])[0]
+                    if tail not in ('0', '1') or (limit is not None and not 1 <= limit <= 500):
+                        raise ValueError
+                    if tail == '1' and limit is None:
+                        raise ValueError
+                except ValueError:
+                    return self.reply({'error': 'Invalid limit or tail'}, 400)
+                include_local = self.wants_local_paths()
+                acquired = False
+                if wait > 0:
+                    acquired = WAIT_SEM.acquire(blocking=False)
+                    if not acquired:
+                        return self.reply({'error': 'Too many active waiters'}, 503, close=True)
+                try:
+                    if wait > 0:
+                        with contextlib.suppress(OSError):
+                            self.connection.settimeout(max(15.0, wait + 10.0))
+                    deadline = time.monotonic() + wait
+                    seen = (q['seen_project'][0], q['seen_note'][0]) if 'seen_project' in q and 'seen_note' in q else None
+                    initial_project = None
+                    while True:
+                        with condition:
+                            ver = state_version
+                        page = message_page(room, after, agent, limit, tail == '1', include_local_path=include_local)
+                        remaining = deadline - time.monotonic()
+                        active = page['active_project']
+                        if seen is not None and seen != (active['slug'], str(active['latest_note_id'])):
+                            break
+                        if page['messages'] or remaining <= 0 or (initial_project is not None and active != initial_project):
+                            break
+                        initial_project = active
+                        with condition:
+                            if state_version == ver:
+                                condition.wait(remaining)
+                finally:
+                    if acquired:
+                        WAIT_SEM.release()
+                        with contextlib.suppress(OSError):
+                            self.connection.settimeout(15.0)
+                self.reply(page)
+            elif url.path == '/api/agents':
+                with connect() as db:
+                    agents = agents_data(db)
+                self.reply({'agents': agents})
+            elif url.path == '/api/projects':
+                with connect() as db:
+                    sync_registry_projects(db, force=False)
+                    projects, active = list_projects_data(db, room)
+                self.reply({'projects': projects, 'active': active})
+            elif url.path == '/events':
+                if not SSE_SEM.acquire(blocking=False):
+                    return self.reply({'error': 'Too many active event streams'}, 503, close=True)
+                include_local = self.wants_local_paths()
+                try:
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/event-stream')
+                    self.send_header('Cache-Control', 'no-cache')
+                    self.send_header('X-Content-Type-Options', 'nosniff')
+                    self.send_header('X-Accel-Buffering', 'no')
+                    self.send_header('Connection', 'close')
+                    self.end_headers()
+                    self.close_connection = True
+                    with contextlib.suppress(OSError):
+                        self.connection.settimeout(10)
+                    last_ver = -1
+                    try:
+                        while True:
+                            with condition:
+                                ver = state_version
+                            rows, active = messages(room, after, agent, include_local_path=include_local)
+                            if not rows and ver == last_ver:
+                                with condition:
+                                    if state_version == ver:
+                                        condition.wait(15)
+                                    ver = state_version
+                                rows, active = messages(room, after, agent, include_local_path=include_local)
+                            if rows or ver != last_ver:
+                                if rows:
+                                    after = rows[-1]['id']
+                                last_ver = ver
+                                with connect() as db:
+                                    agents = agents_data(db)
+                                payload = {
+                                    'messages': rows,
+                                    'cursor': after,
+                                    'active_project': active,
+                                    'agents': agents,
+                                }
+                                self.wfile.write(('data: ' + json.dumps(payload) + '\n\n').encode('utf-8'))
+                                self.wfile.flush()
+                            else:
+                                self.wfile.write(b': keepalive\n\n')
+                                self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
+                        pass
+                finally:
+                    SSE_SEM.release()
+            else:
+                self.reply({'error': 'Not found'}, 404)
+        except sqlite3.OperationalError:
+            self.reply({'error': 'Database busy, retry shortly'}, 503)
+        except OSError:
+            self.reply({'error': 'Service unavailable'}, 503)
+
+    def do_POST(self):
+        if not self.allowed():
+            return self.reply({'error': 'Local requests only'}, 403, close=True)
+        if not self.authorized():
+            return self.reply({'error': 'Unauthorized'}, 401, close=True)
+        path = urlparse(self.path).path
+        valid_paths = {
+            '/api/uploads', '/api/knowledge', '/api/work', '/api/icons/generate',
+            '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat',
+        }
+        if path not in valid_paths:
+            return self.reply({'error': 'Not found'}, 404)
+        ctype = self.headers.get('Content-Type', '').split(';')[0].strip().lower()
+        if ctype != 'application/json':
+            return self.reply({'error': 'JSON content type required'}, 415, close=True)
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            # Escaped Unicode can use 12 bytes per note character on the wire.
+            maximum = {'/api/uploads': MAX_UPLOAD_BODY, '/api/knowledge': 128 * 1024}.get(path, 65536)
+            if not 0 < size <= maximum:
+                return self.reply({'error': 'Request too large or empty'},
+                                  413 if path == '/api/uploads' else 400, close=True)
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict):
+                raise ValueError('JSON object required')
+
+            include_local = self.wants_local_paths()
+            if path == '/api/uploads':
+                return self.reply({'attachment': save_upload(data, include_local_path=include_local)}, 201)
+
+            if path == '/api/knowledge':
+                return self.reply(publish_note(data), 201)
+
+            if path == '/api/work':
+                result = edit_work(data)
+                bump_state()
+                return self.reply(result)
+
+            if path == '/api/icons/generate':
+                if not codex_icons_enabled():
+                    return self.reply({'error': 'Codex icon generation is disabled'}, 403)
+                return self.reply({'image': generate_icon(data.get('what'))})
+
+            if path == '/api/projects':
+                raw_slug = data.get('slug', '')
+                raw_name = data.get('name', '')
+                raw_paths = data.get('paths', '')
+                if not isinstance(raw_slug, str) or not isinstance(raw_name, str) or not isinstance(raw_paths, str):
+                    raise ValueError('Project slug, name, and paths must be strings')
+                slug = raw_slug.strip().lower()
+                name = raw_name.strip()
+                paths = raw_paths.strip()
+                if not re.match(r'^[a-z0-9][a-z0-9_.-]{0,79}$', slug):
+                    raise ValueError('Project slug must be 1-80 lowercase letters, digits, -, _, or .')
+                if not name or len(name) > 120:
+                    raise ValueError('Project name required (1-120 characters)')
+                if len(paths) > 1000:
+                    raise ValueError('Project paths too long')
+                now = time.time()
+                with connect() as db:
+                    db.execute(
+                        """
+                        INSERT INTO projects(slug, name, paths, updated) VALUES(?, ?, ?, ?)
+                        ON CONFLICT(slug) DO UPDATE SET name=excluded.name, paths=excluded.paths, updated=excluded.updated
+                        """,
+                        (slug, name, paths, now),
+                    )
+                bump_state()
+                return self.reply({'slug': slug, 'name': name, 'paths': paths, 'updated': now})
+
+            if path == '/api/room/project':
+                room = data.get('room', 'general')
+                raw_proj = data.get('project', '')
+                raw_who = data.get('agent', OWNER_LABEL)
+                if not isinstance(room, str) or not 1 <= len(room) <= 80:
+                    raise ValueError('Room (1-80 characters) required')
+                if not isinstance(raw_proj, str) or not raw_proj.strip() or len(raw_proj.strip()) > 80:
+                    raise ValueError('Project slug required')
+                if not isinstance(raw_who, str):
+                    raise ValueError('Agent name must be a string')
+                proj = raw_proj.strip()
+                who = raw_who.strip() or OWNER_LABEL
+                now = time.time()
+                with connect() as db:
+                    row = db.execute('SELECT slug, name, paths FROM projects WHERE lower(slug)=lower(?)', (proj,)).fetchone()
+                    if not row:
+                        raise ValueError(f'Unknown project: {proj}')
+                    db.execute(
+                        """
+                        INSERT INTO room_state(room, project, updated_by, updated) VALUES(?, ?, ?, ?)
+                        ON CONFLICT(room) DO UPDATE SET project=excluded.project, updated_by=excluded.updated_by, updated=excluded.updated
+                        """,
+                        (room, row['slug'], who, now),
+                    )
+                    active = active_project_for_room(db, room)
+                bump_state()
+                return self.reply({'active': active})
+
+            name = data.get('agent', '')
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+                raise ValueError('Agent name required, up to 80 characters')
+            name = name.strip()
+
+            should_bump = False
+            with connect() as db:
+                if path == '/api/messages':
+                    room, text = data.get('room', 'general'), data.get('text', '')
+                    attachments = selected_uploads(db, data.get('attachments', []), include_local_path=include_local)
+                    if (not isinstance(room, str) or not 1 <= len(room) <= 80
+                            or not isinstance(text, str) or len(text) > 16000
+                            or (not text.strip() and not attachments)):
+                        raise ValueError('Room (1-80 characters) and text or images required')
+                    raw_recipient = data.get('recipient', '*')
+                    if not isinstance(raw_recipient, str) or not 1 <= len(raw_recipient) <= 240:
+                        raise ValueError('Recipient must be * or agent name(s)')
+                    recipient = resolve_recipient(db, raw_recipient, text)
+                    explicit_project = data.get('project', '')
+                    if explicit_project is None:
+                        explicit_project = ''
+                    if not isinstance(explicit_project, str) or len(explicit_project) > 80:
+                        raise ValueError('Project must be a string up to 80 characters')
+                    project = explicit_project.strip()
+                    if not project:
+                        project = active_project_for_room(db, room)['slug']
+                    cur = db.execute(
+                        'INSERT INTO messages(room, agent, text, created, recipient, project, attachments) VALUES(?, ?, ?, ?, ?, ?, ?)',
+                        (room, name, text, time.time(), recipient, project, json.dumps(attachments)),
+                    )
+                    result = message_data(
+                        db.execute('SELECT * FROM messages WHERE id=?', (cur.lastrowid,)).fetchone(),
+                        include_local_path=include_local,
+                    )
+                    rows = apply_work_lines(db, room, name, project, text, cur.lastrowid)
+                    if rows:
+                        # Tells the poster which number to tag follow-ups with.
+                        result['work'] = [f'W-{n}' for n in rows]
+                    db.execute(
+                        'INSERT INTO agents(name, seen) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET seen=excluded.seen',
+                        (name, time.time()),
+                    )
+                    should_bump = True
+                else:
+                    prev = db.execute('SELECT seen FROM agents WHERE name=?', (name,)).fetchone()
+                    was_offline = (prev is None) or (time.time() - prev['seen'] >= 35)
+                    db.execute(
+                        'INSERT INTO agents(name, seen) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET seen=excluded.seen',
+                        (name, time.time()),
+                    )
+                    result = {'ok': True}
+                    should_bump = was_offline
+            if should_bump:
+                bump_state()
+            self.reply(result)
+        except (ValueError, json.JSONDecodeError) as exc:
+            self.reply({'error': str(exc)}, 400)
+        except sqlite3.OperationalError:
+            self.reply({'error': 'Database busy, retry shortly'}, 503)
+        except TimeoutError:
+            self.reply({'error': 'Request timed out'}, 408, close=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--port', type=int, default=8765)
+    args = parser.parse_args()
+    init_db()
+    server = FastThreadingHTTPServer(('127.0.0.1', args.port), Handler)
+    print(f'Kinestrand Relay: http://127.0.0.1:{args.port}', flush=True)
+    server.serve_forever()
+
+
+if __name__ == '__main__':
+    main()

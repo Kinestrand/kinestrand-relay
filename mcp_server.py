@@ -1,0 +1,580 @@
+"""One stdio MCP bridge per agent, all using the same Kinestrand Relay hub."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import base64
+import http.client
+import json
+import os
+import socket
+import stat
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlencode, urlparse, urljoin
+
+HUB_URL = 'http://127.0.0.1:8765'
+HUB_HOST = '127.0.0.1'
+HUB_PORT = 8765
+AGENT_NAME = ''
+_tls = threading.local()
+STDOUT_LOCK = threading.Lock()
+
+
+def load_config():
+    """Load optional JSON config from KINESTRAND_RELAY_CONFIG, AGENT_CHAT_CONFIG, or local-config.json."""
+    cfg_path = (
+        os.environ.get('KINESTRAND_RELAY_CONFIG', '').strip()
+        or os.environ.get('AGENT_CHAT_CONFIG', '').strip()
+    )
+    cfg = Path(cfg_path) if cfg_path else Path(__file__).resolve().with_name('local-config.json')
+    try:
+        data = json.loads(cfg.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def load_owner():
+    """Who the hub answers to: env override, else "owner" in config, else Owner."""
+    name = (
+        os.environ.get('KINESTRAND_RELAY_OWNER', '').strip()
+        or os.environ.get('AGENT_CHAT_OWNER', '').strip()
+    )
+    if not name:
+        raw = load_config().get('owner', '')
+        name = raw.strip() if isinstance(raw, str) else ''
+    return name[:80] or 'Owner'
+
+
+def load_token():
+    """Optional bearer token when hub auth is enabled."""
+    token = os.environ.get('KINESTRAND_RELAY_TOKEN', '').strip()
+    if not token:
+        raw = load_config().get('token', '')
+        token = raw.strip() if isinstance(raw, str) else ''
+    return token
+
+
+def load_upload_dirs():
+    """Optional allowlist of directories from which image_paths may be read."""
+    raw = os.environ.get('KINESTRAND_RELAY_UPLOAD_DIRS', '').strip()
+    if not raw:
+        cfg_dirs = load_config().get('upload_dirs')
+        if isinstance(cfg_dirs, list):
+            return [Path(d).resolve() for d in cfg_dirs if isinstance(d, str) and d.strip()]
+        return []
+    return [Path(d).resolve() for d in raw.split(os.pathsep) if d.strip()]
+
+
+OWNER_LABEL = load_owner()
+OWNER_NAME = OWNER_LABEL.lower()
+API_TOKEN = load_token()
+UPLOAD_DIRS = load_upload_dirs()
+
+
+def _detect_image_mime(raw):
+    """Detect raster image MIME purely from magic headers; SVG/HTML/arbitrary files are rejected."""
+    if raw.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if len(raw) >= 12 and raw.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if len(raw) >= 14 and raw[:6] in (b'GIF87a', b'GIF89a'):
+        return 'image/gif'
+    if len(raw) >= 20 and raw[:4] == b'RIFF' and raw[8:12] == b'WEBP' and raw[12:16] in (b'VP8 ', b'VP8L', b'VP8X'):
+        return 'image/webp'
+    return ''
+
+
+def _conn(timeout=30):
+    conn = getattr(_tls, 'conn', None)
+    if conn is not None:
+        conn.timeout = timeout
+        if conn.sock is not None:
+            conn.sock.settimeout(timeout)
+        return conn
+    conn = http.client.HTTPConnection(HUB_HOST, HUB_PORT, timeout=timeout)
+    conn.connect()
+    try:
+        conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    _tls.conn = conn
+    return conn
+
+
+def _reset_conn():
+    conn = getattr(_tls, 'conn', None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        _tls.conn = None
+
+
+def request(path, payload=None, timeout=30):
+    method = 'POST' if payload is not None else 'GET'
+    body = json.dumps(payload).encode('utf-8') if payload is not None else None
+    headers = {
+        'Content-Type': 'application/json',
+        'Host': f'{HUB_HOST}:{HUB_PORT}',
+        'X-Relay-Local-Paths': '1',
+    }
+    if API_TOKEN:
+        headers['Authorization'] = f'Bearer {API_TOKEN}'
+    if method == 'POST':
+        # Use a dedicated fresh connection for writes so an idle keep-alive socket never drops a POST.
+        # Never retry an in-flight POST on lost response so duplicate messages are never created.
+        headers['Connection'] = 'close'
+        conn = http.client.HTTPConnection(HUB_HOST, HUB_PORT, timeout=timeout)
+        try:
+            conn.connect()
+            try:
+                conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            if resp.status >= 400:
+                try:
+                    err = json.loads(raw.decode('utf-8')).get('error', raw.decode('utf-8', 'replace'))
+                except Exception:
+                    err = f'HTTP {resp.status}'
+                raise ValueError(err)
+            return json.loads(raw.decode('utf-8'))
+        except (TimeoutError, socket.timeout, http.client.HTTPException, ConnectionError, OSError) as exc:
+            raise ConnectionError('Hub did not confirm the change. Check the room before retrying.') from exc
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    for attempt in range(2):
+        try:
+            conn = _conn(timeout=timeout)
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            if resp.will_close:
+                _reset_conn()
+            if resp.status >= 400:
+                try:
+                    err = json.loads(raw.decode('utf-8')).get('error', raw.decode('utf-8', 'replace'))
+                except Exception:
+                    err = f'HTTP {resp.status}'
+                raise ValueError(err)
+            return json.loads(raw.decode('utf-8'))
+        except (TimeoutError, socket.timeout) as exc:
+            _reset_conn()
+            raise ConnectionError(f'Hub request timed out: {exc}') from exc
+        except (http.client.HTTPException, ConnectionError, OSError) as exc:
+            _reset_conn()
+            if attempt == 0:
+                continue
+            raise ConnectionError(f'Hub unreachable: {exc}') from exc
+
+
+def heartbeat():
+    while True:
+        try:
+            request('/api/heartbeat', {'agent': AGENT_NAME}, timeout=5)
+        except Exception:
+            pass
+        time.sleep(10)
+
+
+def tool(name, description, properties, required=()):
+    return {
+        'name': name,
+        'description': description,
+        'inputSchema': {
+            'type': 'object',
+            'properties': properties,
+            'required': list(required),
+            'additionalProperties': False,
+        },
+    }
+
+
+room_prop = {'type': 'string', 'default': 'general', 'maxLength': 80, 'minLength': 1}
+cursor_prop = {'type': 'integer', 'minimum': 0, 'default': 0}
+
+page_props = {
+    'limit': {'type': 'integer', 'minimum': 1, 'maximum': 500, 'default': 40,
+              'description': 'Most messages to return. When more are waiting the result has "more" and the cursor stops at the last one returned, so the next call continues from there. directed_from_user covers every waiting message, so an id may be past the returned ones and show up again on a later call: act once per id, and read it with after=id-1, limit=1.'},
+    'tail': {'type': 'boolean', 'default': False,
+             'description': 'Return the newest messages instead of the oldest and skip the rest ("skipped" says how many). Use to catch up after a long absence.'},
+}
+HUB_PAGE = 500  # most rows the hub returns per request
+# The stdio loop serves one client. Keep the newest observations for its last 128 rooms.
+seen_projects = {}
+SEEN_LOCK = threading.Lock()
+
+
+def fetch_messages(room, after, wait, limit, tail):
+    def get(after, wait):
+        query = {'room': room, 'after': after, 'wait': wait, 'agent': AGENT_NAME,
+                 'limit': limit, 'tail': int(tail)}
+        if wait:
+            with SEEN_LOCK:
+                if room in seen_projects:
+                    query['seen_project'], query['seen_note'] = seen_projects[room]
+        return request('/api/messages?' + urlencode(query), timeout=max(10, wait + 5))
+
+    result = get(after, wait)
+    active = result.get('active_project') or {}
+    with SEEN_LOCK:
+        seen_projects.pop(room, None)
+        if 'latest_note_id' in active and active.get('slug') is not None:
+            seen_projects[room] = (active['slug'], active['latest_note_id'])
+            if len(seen_projects) > 128:
+                del seen_projects[next(iter(seen_projects))]
+    if 'directed_from_user' in result:
+        return attachment_links(result)
+    # Older hubs ignore limit and tail. Preserve their full-backlog assignment summary.
+    rows = list(result.get('messages') or [])
+    batch = rows
+    pages = 1
+    while len(batch) == HUB_PAGE and pages < 20:
+        result = get(result['cursor'], 0)
+        batch = result.get('messages') or []
+        if not batch:
+            break
+        rows.extend(batch)
+        pages += 1
+    result['messages'] = rows
+    return page_messages(annotate_messages(result), limit, tail)
+
+
+def page_messages(result, limit=40, tail=False):
+    """Trim a hub reply to ``limit`` messages so a long backlog fits in an agent's context."""
+    rows = result.get('messages') or []
+    if len(rows) <= limit:
+        return result
+    if tail:
+        result['skipped'] = len(rows) - limit
+        result['messages'] = rows[-limit:]
+    else:
+        result['more'] = len(rows) - limit
+        result['messages'] = rows[:limit]
+        result['cursor'] = result['messages'][-1]['id']
+    return result
+
+
+TOOLS = [
+    tool(
+        'send_message',
+        'Send a chat message. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Optional project slug defaults to the room active project.',
+        {
+            'room': room_prop,
+            'recipient': {'type': 'string', 'default': '*', 'minLength': 1, 'maxLength': 240},
+            'project': {'type': 'string', 'default': '', 'maxLength': 80},
+            'text': {'type': 'string', 'default': '', 'maxLength': 16000},
+            'image_paths': {'type': 'array', 'maxItems': 4, 'items': {'type': 'string', 'minLength': 1}, 'description': 'Absolute local paths to PNG, JPEG, GIF or WebP images, up to 8 MB each.'},
+        },
+        [],
+    ),
+    tool(
+        'read_messages',
+        'Read new room messages after a cursor. Compare active_project.latest_note_id with the last seen ID and use read_project_notes for new shared knowledge. Check frequently between work steps. If the owner assigns you a task (action_required=true), acknowledge it in chat and start executing immediately.',
+        {'room': room_prop, 'after': cursor_prop, **page_props},
+    ),
+    tool(
+        'wait_for_messages',
+        'Wait up to 25 seconds for a visible message or active project update. When active_project.latest_note_id advances, use read_project_notes to catch up. Call in a tight loop when listening so chat feels like live messaging. If the owner assigns you a task (action_required=true), acknowledge and start working immediately.',
+        {
+            'room': room_prop,
+            'after': cursor_prop,
+            'timeout': {'type': 'number', 'minimum': 0, 'maximum': 25, 'default': 25},
+            **page_props,
+        },
+    ),
+    tool('read_project_notes', 'Read shared knowledge for a registered project, newest first. When more is true, pass the oldest returned id as before.', {
+        'project': {'type': 'string', 'minLength': 1, 'maxLength': 80},
+        'before': {'type': 'integer', 'minimum': 1},
+    }, ['project']),
+    tool('publish_project_note', 'Publish a durable note for all agents in a project. The selected room receives a short broadcast. Include source references in the body.', {
+        'room': room_prop, 'project': {'type': 'string', 'minLength': 1, 'maxLength': 80},
+        'title': {'type': 'string', 'minLength': 1, 'maxLength': 160},
+        'body': {'type': 'string', 'minLength': 1, 'maxLength': 8000},
+    }, ['project', 'title', 'body']),
+    tool('list_agents', 'List agents and their live online status.', {}),
+    tool(
+        'list_projects',
+        'List all registered projects (slug, name, paths) and the active project for the room.',
+        {'room': room_prop},
+    ),
+    tool(
+        'set_project',
+        'Set the active project for a room by slug. Optionally provide name and paths to register a new project first.',
+        {
+            'room': room_prop,
+            'project': {'type': 'string', 'minLength': 1, 'maxLength': 80},
+            'name': {'type': 'string', 'default': '', 'maxLength': 120},
+            'paths': {'type': 'string', 'default': '', 'maxLength': 1000},
+        },
+        ['project'],
+    ),
+]
+
+
+def annotate_messages(result):
+    attachment_links(result)
+    msgs = result.get('messages') or []
+    me = AGENT_NAME.lower()
+    directed = []
+    for m in msgs:
+        sender = str(m.get('agent', '')).lower()
+        if sender == me:
+            continue
+        rec = str(m.get('recipient', '*')).lower()
+        rec_list = [r.strip() for r in rec.split(',') if r.strip()]
+        is_direct = me in rec_list
+        if sender == OWNER_NAME and is_direct:
+            directed.append(m['id'])
+    result['directed_from_user'] = directed
+    result['action_required'] = bool(directed)
+    return result
+
+
+def attachment_links(result):
+    rows = (result.get('messages') or []) if 'messages' in result else [result]
+    for row in rows:
+        for image in (row.get('attachments') or []):
+            relative = image.get('url', '')
+            if isinstance(relative, str) and relative.startswith('/uploads/'):
+                image['relative_url'] = relative
+                image['url'] = urljoin(HUB_URL.rstrip('/') + '/', relative)
+    return result
+
+
+def upload_images(paths):
+    if not isinstance(paths, list) or len(paths) > 4:
+        raise ValueError('image_paths must be a list of up to four local image paths')
+    prepared = []
+    for raw in paths:
+        if not isinstance(raw, str) or not Path(raw).is_absolute():
+            raise ValueError('Each image path must be absolute')
+        try:
+            path = Path(raw).resolve(strict=True)
+            info = path.stat()
+        except OSError as exc:
+            raise ValueError('Image file does not exist or cannot be read') from exc
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('Image path must be a regular file')
+        if UPLOAD_DIRS and not any(path.is_relative_to(allowed) for allowed in UPLOAD_DIRS):
+            raise ValueError('Image path is outside allowed upload directories')
+        with path.open('rb') as source:
+            data = source.read(8 * 1024 * 1024 + 1)
+        if not data or len(data) > 8 * 1024 * 1024:
+            raise ValueError('Each image must be between 1 byte and 8 MB')
+        mime = _detect_image_mime(data)
+        if not mime:
+            raise ValueError('Use PNG, JPEG, GIF or WebP images')
+        prepared.append({'name': path.name, 'type': mime, 'data': base64.b64encode(data).decode('ascii')})
+    return [request('/api/uploads', image, timeout=30)['attachment']['id'] for image in prepared]
+
+
+def _str_arg(values, key, default='', min_len=0, max_len=None):
+    val = values.get(key, default)
+    if val is None:
+        val = default
+    if not isinstance(val, str):
+        raise ValueError(f'{key} must be a string')
+    if len(val) < min_len or (max_len is not None and len(val) > max_len):
+        raise ValueError(f'{key} must be between {min_len} and {max_len} characters')
+    return val
+
+
+def dispatch(method, params):
+    if method == 'initialize':
+        supported = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']
+        version = params.get('protocolVersion')
+        return {
+            'protocolVersion': version if version in supported else supported[-1],
+            'capabilities': {'tools': {}},
+            'serverInfo': {'name': 'kinestrand-relay', 'version': '1.0.0'},
+        }
+    if method == 'ping':
+        return {}
+    if method == 'tools/list':
+        return {'tools': TOOLS}
+    if method == 'tools/call':
+        try:
+            name = params.get('name')
+            if not isinstance(name, str) or not name:
+                raise ValueError('Tool name required')
+            values = params.get('arguments')
+            if values is None:
+                values = {}
+            if not isinstance(values, dict):
+                raise ValueError('Tool arguments must be an object')
+            if name == 'send_message':
+                room = _str_arg(values, 'room', 'general', 1, 80)
+                recipient = _str_arg(values, 'recipient', '*', 1, 240)
+                text = _str_arg(values, 'text', '', 0, 16000)
+                project = _str_arg(values, 'project', '', 0, 80)
+                payload = {
+                    'agent': AGENT_NAME,
+                    'room': room,
+                    'recipient': recipient,
+                    'text': text,
+                }
+                if values.get('image_paths'):
+                    payload['attachments'] = upload_images(values['image_paths'])
+                if project:
+                    payload['project'] = project
+                result = attachment_links(request('/api/messages', payload, timeout=10))
+            elif name in ('read_messages', 'wait_for_messages'):
+                room = _str_arg(values, 'room', 'general', 1, 80)
+                after = values.get('after', 0)
+                timeout = values.get('timeout', 25) if name == 'wait_for_messages' else 0
+                if (type(after) is not int or after < 0
+                        or type(timeout) is bool or not isinstance(timeout, (int, float)) or not 0 <= timeout <= 25):
+                    raise ValueError('Invalid cursor or timeout')
+                limit, tail = values.get('limit', 40), values.get('tail', False)
+                if type(limit) is not int or not 1 <= limit <= HUB_PAGE or type(tail) is not bool:
+                    raise ValueError('Invalid limit or tail')
+                result = fetch_messages(room, after, timeout, limit, tail)
+            elif name == 'publish_project_note':
+                room = _str_arg(values, 'room', 'general', 1, 80)
+                project = _str_arg(values, 'project', min_len=1, max_len=80)
+                title = _str_arg(values, 'title', min_len=1, max_len=160)
+                body = _str_arg(values, 'body', min_len=1, max_len=8000)
+                result = request('/api/knowledge', {
+                    'room': room,
+                    'project': project,
+                    'title': title,
+                    'body': body,
+                    'agent': AGENT_NAME,
+                }, timeout=10)
+            elif name == 'read_project_notes':
+                project = _str_arg(values, 'project', min_len=1, max_len=80)
+                query = {'project': project}
+                if 'before' in values and values['before'] is not None:
+                    before = values['before']
+                    if type(before) is not int or before < 1:
+                        raise ValueError('before must be a positive integer')
+                    query['before'] = before
+                result = request('/api/knowledge?' + urlencode(query), timeout=10)
+            elif name == 'list_agents':
+                result = request('/api/agents', timeout=10)
+            elif name == 'list_projects':
+                room = _str_arg(values, 'room', 'general', 1, 80)
+                result = request('/api/projects?' + urlencode({'room': room}), timeout=10)
+            elif name == 'set_project':
+                room = _str_arg(values, 'room', 'general', 1, 80)
+                raw_proj = values.get('project')
+                if not isinstance(raw_proj, str) or not raw_proj.strip():
+                    raise ValueError('Project slug string required')
+                proj = raw_proj.strip()
+                raw_name = values.get('name') or ''
+                raw_paths = values.get('paths') or ''
+                if not isinstance(raw_name, str) or not isinstance(raw_paths, str):
+                    raise ValueError('Project name and paths must be strings')
+                if raw_name.strip():
+                    request('/api/projects', {
+                        'slug': proj.lower(),
+                        'name': raw_name.strip(),
+                        'paths': raw_paths.strip(),
+                    }, timeout=10)
+                result = request('/api/room/project', {
+                    'room': room,
+                    'project': proj,
+                    'agent': AGENT_NAME,
+                }, timeout=10)
+            else:
+                raise ValueError('Unknown tool')
+            return {'content': [{'type': 'text', 'text': json.dumps(result)}]}
+        except (ConnectionError, ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+            return {'isError': True, 'content': [{'type': 'text', 'text': str(exc)}]}
+    raise LookupError('Method not found')
+
+
+def _emit_response(response):
+    payload = json.dumps(response)
+    with STDOUT_LOCK:
+        print(payload, flush=True)
+
+
+class InvalidParamsError(ValueError):
+    """JSON-RPC -32602 Invalid params error."""
+
+
+def handle_line(raw_line, tool_pool, wait_pool):
+    message = None
+    try:
+        message = json.loads(raw_line)
+        if not isinstance(message, dict):
+            raise ValueError('Expected JSON-RPC object')
+        if 'id' not in message or message['id'] is None:
+            return
+        method = message.get('method')
+        if not isinstance(method, str) or not method:
+            raise ValueError('JSON-RPC method required')
+        params = message.get('params')
+        if params is None:
+            params = {}
+        elif not isinstance(params, dict):
+            raise InvalidParamsError('params must be an object')
+        if method == 'tools/call':
+            req_id = message['id']
+            target_pool = wait_pool if params.get('name') == 'wait_for_messages' else tool_pool
+            def run_tool():
+                try:
+                    res = dispatch(method, params)
+                    _emit_response({'jsonrpc': '2.0', 'id': req_id, 'result': res})
+                except Exception as exc:
+                    _emit_response({
+                        'jsonrpc': '2.0',
+                        'id': req_id,
+                        'error': {'code': -32603, 'message': str(exc)},
+                    })
+            target_pool.submit(run_tool)
+            return
+        result = dispatch(method, params)
+        _emit_response({'jsonrpc': '2.0', 'id': message['id'], 'result': result})
+    except json.JSONDecodeError as exc:
+        _emit_response({'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': f'Parse error: {exc}'}})
+    except InvalidParamsError as exc:
+        _emit_response({
+            'jsonrpc': '2.0',
+            'id': message.get('id') if isinstance(message, dict) else None,
+            'error': {'code': -32602, 'message': str(exc)},
+        })
+    except Exception as exc:
+        _emit_response({
+            'jsonrpc': '2.0',
+            'id': message.get('id') if isinstance(message, dict) else None,
+            'error': {'code': -32601 if isinstance(exc, LookupError) else -32600, 'message': str(exc)},
+        })
+
+
+def main(argv=None):
+    global HUB_URL, HUB_HOST, HUB_PORT, AGENT_NAME
+    for stream in (sys.stdin, sys.stdout):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='replace')
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--agent', required=True)
+    parser.add_argument('--url', default='http://127.0.0.1:8765')
+    parsed_args = parser.parse_args(argv)
+    parsed_url = urlparse(parsed_args.url)
+    if parsed_url.hostname not in ('127.0.0.1', 'localhost', '::1') or parsed_url.scheme != 'http':
+        parser.error('Use a local HTTP hub URL')
+    HUB_URL = parsed_args.url
+    HUB_HOST = parsed_url.hostname
+    HUB_PORT = parsed_url.port or 80
+    AGENT_NAME = parsed_args.agent
+    threading.Thread(target=heartbeat, daemon=True).start()
+    with ThreadPoolExecutor(max_workers=1) as tool_pool, ThreadPoolExecutor(max_workers=4) as wait_pool:
+        for raw_line in sys.stdin:
+            if not raw_line.strip():
+                continue
+            handle_line(raw_line, tool_pool, wait_pool)
+
+
+if __name__ == '__main__':
+    main()

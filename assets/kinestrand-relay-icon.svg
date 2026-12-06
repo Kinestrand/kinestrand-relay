@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="kr-metal" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0F766E"/>
+      <stop offset="28%" stop-color="#5EEAD4"/>
+      <stop offset="52%" stop-color="#14B8A6"/>
+      <stop offset="76%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+    <linearGradient id="kr-sheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#CCFBF1" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#14B8A6" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#042F2E" stop-opacity="0.32"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#000000"/>
+  <g fill="url(#kr-metal)" fill-rule="evenodd">
+    <!-- K vertical stem and 45-degree upper arm -->
+    <polygon points="22,180 22,52 46,52 46,106 100,52 134,52 46,140 46,204"/>
+    <!-- K 45-degree lower leg -->
+    <polygon points="68,138 86,120 170,204 134,204"/>
+    <!-- R chamfered upper bowl with vertical left stem and rectangular inner counter -->
+    <path d="M160,52 L214,52 L234,72 L234,120 L214,140 L126,140 L126,86 Z M150,76 L150,116 L210,116 L210,76 Z"/>
+    <!-- R 45-degree lower kick leg aligned to x=234, y=204 -->
+    <polygon points="152,156 186,156 234,204 200,204"/>
+  </g>
+  <g fill="url(#kr-sheen)" fill-rule="evenodd">
+    <polygon points="22,180 22,52 46,52 46,106 100,52 134,52 46,140 46,204"/>
+    <polygon points="68,138 86,120 170,204 134,204"/>
+    <path d="M160,52 L214,52 L234,72 L234,120 L214,140 L126,140 L126,86 Z M150,76 L150,116 L210,116 L210,76 Z"/>
+    <polygon points="152,156 186,156 234,204 200,204"/>
+  </g>
+</svg>
