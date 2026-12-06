@@ -5,7 +5,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kinestrand Relay</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="256x256" href="/favicon.png?v=2">
+<link rel="icon" href="/favicon.ico?v=2" sizes="any">
+<link rel="apple-touch-icon" href="/favicon.png?v=2">
 <style>
 :root{
   --bg:#0d1217;--panel:#141b22;--panel2:#1a232c;--line:#283440;
@@ -1138,7 +1140,7 @@ function attentionAlert(count) {
     t.replaceChildren(b, document.createElement('br'), msg, document.createElement('br'), go, x);
     try {
       if ('Notification' in window) {
-        if (Notification.permission === 'granted') new Notification('Kinestrand Relay', {body: msg, icon: '/favicon.svg'});
+        if (Notification.permission === 'granted') new Notification('Kinestrand Relay', {body: msg, icon: '/favicon.png'});
         else if (Notification.permission === 'default') Notification.requestPermission();
       }
     } catch {}

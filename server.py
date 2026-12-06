@@ -910,7 +910,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({'error': 'Local requests only'}, 403, close=True)
         url = urlparse(self.path)
         q = parse_qs(url.query)
-        if url.path not in ('/', '/favicon.svg') and not self.authorized(q if url.path in ('/events',) or url.path.startswith('/uploads/') else None):
+        if url.path not in ('/', '/favicon.svg', '/favicon.png', '/favicon.ico') and not self.authorized(q if url.path in ('/events',) or url.path.startswith('/uploads/') else None):
             return self.reply({'error': 'Unauthorized'}, 401, close=True)
         room = q.get('room', ['general'])[0]
         agent = q.get('agent', [OWNER_LABEL])[0]
@@ -944,13 +944,18 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 self.end_headers()
                 self.wfile.write(body)
-            elif url.path == '/favicon.svg':
-                icon_path = ROOT / 'assets' / 'kinestrand-relay-icon.svg'
+            elif url.path in ('/favicon.svg', '/favicon.png', '/favicon.ico'):
+                icon_file, icon_type = {
+                    '/favicon.svg': ('kinestrand-relay-icon.svg', 'image/svg+xml; charset=utf-8'),
+                    '/favicon.png': ('kinestrand-relay-icon.png', 'image/png'),
+                    '/favicon.ico': ('kinestrand-relay.ico', 'image/x-icon'),
+                }[url.path]
+                icon_path = ROOT / 'assets' / icon_file
                 if not icon_path.is_file():
                     return self.reply({'error': 'Not found'}, 404)
                 body = icon_path.read_bytes()
                 self.send_response(200)
-                self.send_header('Content-Type', 'image/svg+xml; charset=utf-8')
+                self.send_header('Content-Type', icon_type)
                 self.send_header('Content-Length', str(len(body)))
                 self.send_header('X-Content-Type-Options', 'nosniff')
                 self.send_header('Content-Security-Policy', 'sandbox')
