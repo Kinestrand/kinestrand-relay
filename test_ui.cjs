@@ -212,8 +212,9 @@ test('rememberVisibleReport clears waitingOnViewer only for addressed agent or #
     latestByPair: new Map(),
     projectStats: new Map(),
     waitingOnViewer: [],
-    viewerName: () => 'owner',
+    viewerName: () => 'owner', OWNER: 'Owner',
   });
+  vm.runInContext(block('function viewerNames(', '\n}'), ctx);
   vm.runInContext(block('function sentToViewer(', '\n}'), ctx);
   vm.runInContext(block('function rememberVisibleReport(', '\n}'), ctx);
   ctx.rememberVisibleReport({id: 1, agent: 'Codex', recipient: 'Owner', text: 'Question 1?'});
