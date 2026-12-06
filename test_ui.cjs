@@ -166,6 +166,10 @@ test('focused chat includes only the project, legacy posts, viewer DMs and expli
     isAgentHidden: () => false, isRemovedProject: () => false,
     document: {querySelectorAll: () => rows}, $: () => ({value: 'active'}), cursor: 999});
   ui.applyMessageFilters();
+  // Strict: only this project's posts and untagged legacy posts.
+  assert.deepEqual(rows.map(row => !row.hidden), samples.map(([project]) => project === 'studio' || project === ''));
+  ui.$ = () => ({value: 'mine'});
+  ui.applyMessageFilters();
   assert.deepEqual(rows.map(row => !row.hidden), samples.map(sample => sample[4]));
   ui.$ = () => ({value: 'all'});
   ui.applyMessageFilters();

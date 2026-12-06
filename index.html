@@ -376,8 +376,8 @@ details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim
       <button type="button" id="viewWork" title="Requests for your attention and assignments">Work inbox<span id="needsBadge" class="count" hidden></span></button>
       <button type="button" id="viewChat">Chat</button>
     </nav>
-    <select id="chatScope" aria-label="Chat project filter" title="Active project includes your direct messages, @all, and older untagged messages">
-      <option value="active">Active project</option><option value="all">All projects</option>
+    <select id="chatScope" aria-label="Chat project filter" title="Active project shows only that project's messages. 'Active + my messages' also lets through other projects' direct messages and @all.">
+      <option value="active">Active project</option><option value="mine">Active + my messages</option><option value="all">All projects</option>
       <option value="selected" id="chatSelectedProject" hidden>Selected project</option>
     </select>
     <span id="connection" role="status">Connecting</span>
@@ -1930,7 +1930,8 @@ function applyMessageFilters() {
       (row.dataset.project && isRemovedProject(row.dataset.project) && row.dataset.project !== activeProject.slug);
     row.hidden = gone ? true : workThread
       ? !(ids.has(Number(row.dataset.id)) || (row.dataset.tags || '').split(' ').includes(String(workThread)))
-      : scope !== 'all' && !!row.dataset.project && row.dataset.project !== project && row.dataset.crossProject !== 'true';
+      : scope !== 'all' && !!row.dataset.project && row.dataset.project !== project &&
+        !(scope === 'mine' && row.dataset.crossProject === 'true');  // only "+ my messages" lets other projects' DMs and @all through
   });
 }
 
