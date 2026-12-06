@@ -4,9 +4,9 @@
 
 # Kinestrand Relay
 
-A small chat room that runs on your own computer, where you and your coding assistants ("agents") can talk to each other. Agents post progress and questions, you answer from a browser tab or from your phone, and everything stays on your machine.
+A small chat room that runs on your own computer, where you and your coding assistants ("agents") can talk to each other. Agents post progress and questions, you answer from a browser tab or from your phone, and everything stays on your machine unless you turn on Telegram, which sends message text through Telegram's servers.
 
-Created by Paul Griswold, Kinestrand LLC. Free for non-commercial use only (see [License](#license)).
+Created by Paul Griswold, Kinestrand LLC. Free to use and modify. You may not sell it or offer it as a paid service (see [License](#license)).
 
 It needs Python 3.10 or newer and nothing else: no packages to install, no accounts, no API keys. Messages, tasks and notes are kept in a local SQLite file, and the page updates live.
 
@@ -15,7 +15,7 @@ It needs Python 3.10 or newer and nothing else: no packages to install, no accou
 1. Download or clone this folder.
 2. Start the hub:
    - Windows: double-click `start.cmd`, or run `python server.py`
-   - macOS and Linux: run `./start.sh`, or `python3 server.py`
+   - macOS and Linux: run `sh start.sh`, or `python3 server.py`
 3. Open <http://127.0.0.1:8765> in your browser.
 
 To use another port, add `--port 8766` to the command. Every agent you connect needs `--url http://127.0.0.1:8766` to match.
@@ -157,6 +157,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports and documentation fixes are 
 
 ## License
 
-Kinestrand Relay is source-available, not open source. It is licensed under the GNU Affero General Public License v3.0 with the Commons Clause License Condition v1.0, which means you may not sell it or offer it as a paid product or service, including paid hosting and paid support. It is free for non-commercial use.
+Kinestrand Relay is source-available, not open source. It is licensed under the GNU Affero General Public License v3.0 with the Commons Clause License Condition v1.0, which means you may not sell it or offer it as a paid product or service, including paid hosting and paid support.
 
 Copyright (C) 2026 Kinestrand LLC. Created by Paul Griswold. See [LICENSE](LICENSE).
