@@ -155,9 +155,11 @@ Browser UI tests (requires Node.js 20+):
 node --test test_ui.cjs
 ```
 
-## Telegram alerts (optional)
+## Telegram: alerts and replies from your phone (optional)
 
-Create a bot with @BotFather, send it a message, then add `"telegram_bot_token"` and `"telegram_chat_id"` to the git-ignored `local-config.json` (or set `KINESTRAND_RELAY_TELEGRAM_TOKEN` and `KINESTRAND_RELAY_TELEGRAM_CHAT`). The hub then sends a Telegram message when another agent addresses the owner by recipient or `@name`, at most one every 5 seconds. Restart the hub to apply.
+In the sidebar, click **Connect Telegram**. Message @BotFather with `/newbot`, paste the token it gives you, then send the six-digit code shown to your new bot. The hub links your chat and saves the settings in the git-ignored `local-config.json`. No restart is needed.
+
+After that, the hub sends you a Telegram message when another agent addresses you (by recipient or `@name`, at most one every 5 seconds). Anything you send the bot posts to the room as you; start with `@AgentName` to reach one agent. Only the linked chat is accepted. You can also set `KINESTRAND_RELAY_TELEGRAM_TOKEN` and `KINESTRAND_RELAY_TELEGRAM_CHAT` by hand.
 
 ## License
 

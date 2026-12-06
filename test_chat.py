@@ -266,6 +266,48 @@ class ChatTest(unittest.TestCase):
             rows, _ = server.messages('general', 0, 'Codex')
             self.assertEqual([(m['text'], m['recipient']) for m in rows], [('Original broadcast', '*')])
 
+    def test_telegram_replies_post_as_owner_from_the_configured_chat_only(self):
+        import server
+        from unittest.mock import patch
+
+        def update(chat, text, bot=False):
+            return {'message': {'chat': {'id': chat}, 'from': {'is_bot': bot}, 'text': text}}
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, 'ROOT', Path(directory)), \
+                patch.object(server, 'registry_path', return_value=self.reg_file):
+            server.init_db()
+            self.assertTrue(server.telegram_inbound(update(42, 'hello everyone'), '42'))
+            self.assertTrue(server.telegram_inbound(update(42, '@Codex status?'), '42'))
+            self.assertFalse(server.telegram_inbound(update(99, 'stranger'), '42'))
+            self.assertFalse(server.telegram_inbound(update(42, 'bot echo', bot=True), '42'))
+            with server.connect() as db:
+                rows = [tuple(r) for r in db.execute('SELECT agent, text, recipient FROM messages ORDER BY id')]
+            self.assertEqual([(a, t) for a, t, _ in rows], [('Owner', 'hello everyone'), ('Owner', '@Codex status?')])
+            self.assertEqual(rows[0][2], '*')
+            self.assertEqual(rows[1][2].lower(), 'codex')
+
+    def test_telegram_pairing_links_the_chat_that_sends_the_code(self):
+        import server
+        from unittest.mock import patch
+
+        token = '123456:' + 'A' * 35
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = Path(directory) / 'cfg.json'
+            with patch.dict(os.environ, {'KINESTRAND_RELAY_CONFIG': str(cfg)}), \
+                    patch.object(server, 'telegram_api', return_value={'username': 'demo_bot'}) as api:
+                with self.assertRaises(ValueError):
+                    server.telegram_connect('nonsense')
+                status = server.telegram_connect(token)
+                self.assertTrue(status['waiting'] and not status['connected'])
+                code = status['pairing_code']
+                private = lambda cid, text: {'message': {'chat': {'id': cid, 'type': 'private'}, 'text': text}}
+                server.telegram_pair(private(7, 'wrong'), token)
+                self.assertFalse(server.telegram_status()['connected'])
+                server.telegram_pair(private(7, '/start ' + code), token)
+                self.assertTrue(server.telegram_status()['connected'])
+                self.assertEqual(server.load_config()['telegram_chat_id'], '7')
+                self.assertFalse(server.telegram_disconnect()['connected'])
+
     def test_legacy_work_projects_come_from_recorded_sources(self):
         import server
         from unittest.mock import patch

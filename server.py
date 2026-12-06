@@ -42,6 +42,19 @@ def load_config():
         return {}
 
 
+def save_config(**changes):
+    """Merge changes into the config file (a None value removes the key)."""
+    cfg_path = (os.environ.get('KINESTRAND_RELAY_CONFIG', '').strip() or os.environ.get('AGENT_CHAT_CONFIG', '').strip())
+    cfg = Path(cfg_path) if cfg_path else (ROOT / 'local-config.json')
+    data = load_config()
+    for k, v in changes.items():
+        if v is None:
+            data.pop(k, None)
+        else:
+            data[k] = v
+    cfg.write_text(json.dumps(data, indent=2), encoding='utf-8')
+
+
 def load_owner():
     """Who the hub answers to: env override, else "owner" in config, else Owner."""
     name = (
@@ -111,6 +124,52 @@ def telegram_settings():
     return (token, chat) if token and chat else None
 
 
+_pairing = {}  # {'code': ...} while waiting for the owner to message their new bot
+
+
+def telegram_api(token, method, **params):
+    data = urllib.parse.urlencode(params).encode() if params else None
+    with urllib.request.urlopen(urllib.request.Request(f'https://api.telegram.org/bot{token}/{method}', data=data), timeout=35) as r:
+        return json.load(r).get('result')
+
+
+def telegram_status():
+    cfg = load_config()
+    return {'connected': telegram_settings() is not None, 'bot': cfg.get('telegram_bot_name', ''),
+            'pairing_code': _pairing.get('code', ''), 'waiting': bool(_pairing and cfg.get('telegram_bot_token'))}
+
+
+def telegram_connect(token):
+    """Validate a BotFather token, save it, and start pairing: the owner sends the code to the bot to link their chat."""
+    token = (token or '').strip()
+    if not re.match(r'^\d{5,}:[A-Za-z0-9_-]{30,}$', token):
+        raise ValueError('That does not look like a BotFather token (digits, a colon, then letters)')
+    try:
+        me = telegram_api(token, 'getMe')
+    except Exception:
+        raise ValueError('Telegram rejected that token. Copy it again from @BotFather.')
+    _pairing['code'] = f'{secrets.randbelow(10**6):06d}'
+    save_config(telegram_bot_token=token, telegram_bot_name=me.get('username', ''), telegram_chat_id=None)
+    return telegram_status()
+
+
+def telegram_disconnect():
+    _pairing.clear()
+    save_config(telegram_bot_token=None, telegram_bot_name=None, telegram_chat_id=None)
+    return telegram_status()
+
+
+def telegram_pair(update, token):
+    """If this update carries the pairing code, link its chat as the owner's and confirm."""
+    msg = update.get('message') or {}
+    if _pairing.get('code') and _pairing['code'] in (msg.get('text') or '') and (msg.get('chat') or {}).get('type') == 'private':
+        chat = str(msg['chat']['id'])
+        save_config(telegram_chat_id=chat)
+        _pairing.clear()
+        telegram_api(token, 'sendMessage', chat_id=chat, text='Connected to Kinestrand Relay. Alerts will arrive here; '
+                     'reply to talk to your agents. Start a message with @AgentName to reach one agent.')
+
+
 _telegram_last = [0.0]
 
 
@@ -136,6 +195,51 @@ def notify_owner(sender, recipient, text, project):
         except Exception:  # alerts must never break chat
             pass
     threading.Thread(target=send, daemon=True).start()
+
+
+def telegram_inbound(update, chat_id):
+    """Post one Telegram update as the owner. Only the configured chat is accepted; returns True if posted."""
+    msg = update.get('message') or {}
+    text = (msg.get('text') or '').strip()
+    if str((msg.get('chat') or {}).get('id', '')) != chat_id or not text or (msg.get('from') or {}).get('is_bot'):
+        return False
+    recipient = '*'
+    m = re.match(r'^@([A-Za-z0-9_.-]{1,80})\s', text)  # "@Agent hello" goes to that agent only
+    if m:
+        recipient = m.group(1)
+    with connect() as db:
+        recipient = resolve_recipient(db, recipient, text)
+        project = active_project_for_room(db, 'general')['slug']
+        db.execute('INSERT INTO messages(room, agent, text, created, recipient, project, attachments) VALUES(?, ?, ?, ?, ?, ?, ?)',
+                   ('general', OWNER_LABEL, text[:16000], time.time(), recipient, project, '[]'))
+    bump_state()
+    return True
+
+
+def telegram_poll_loop():
+    """Long-poll Telegram so the owner can message every agent from a phone. Idle if Telegram isn't configured."""
+    offset, last_token = 0, ''
+    while True:
+        cfg = load_config()
+        token = os.environ.get('KINESTRAND_RELAY_TELEGRAM_TOKEN', '').strip() or str(cfg.get('telegram_bot_token', '')).strip()
+        if not token:
+            time.sleep(3)
+            continue
+        if token != last_token:  # update ids are per bot
+            offset, last_token = 0, token
+        try:
+            updates = telegram_api(token, 'getUpdates', timeout=25, offset=offset) or []
+            for u in updates:
+                offset = max(offset, u['update_id'] + 1)
+                settings = telegram_settings()
+                if settings:
+                    telegram_inbound(u, settings[1])
+                else:
+                    telegram_pair(u, token)
+        except Exception:  # network blips must never kill the poller
+            time.sleep(5)
+
+
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_UPLOAD_BODY = 12 * 1024 * 1024
 UPLOAD_ID = re.compile(r'^[0-9a-f]{32}\.(?:png|jpg|gif|webp)$')
@@ -1043,6 +1147,8 @@ class Handler(BaseHTTPRequestHandler):
                         with contextlib.suppress(OSError):
                             self.connection.settimeout(15.0)
                 self.reply(page)
+            elif url.path == '/api/telegram':
+                self.reply(telegram_status())
             elif url.path == '/api/agents':
                 with connect() as db:
                     agents = agents_data(db)
@@ -1115,7 +1221,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         valid_paths = {
             '/api/uploads', '/api/knowledge', '/api/work', '/api/icons/generate',
-            '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat',
+            '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
         }
         if path not in valid_paths:
             return self.reply({'error': 'Not found'}, 404)
@@ -1139,6 +1245,9 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == '/api/knowledge':
                 return self.reply(publish_note(data), 201)
+
+            if path == '/api/telegram':
+                return self.reply(telegram_disconnect() if data.get('disconnect') else telegram_connect(data.get('token')))
 
             if path == '/api/work':
                 result = edit_work(data)
@@ -1274,6 +1383,7 @@ def main():
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
     init_db()
+    threading.Thread(target=telegram_poll_loop, daemon=True).start()
     server = FastThreadingHTTPServer(('127.0.0.1', args.port), Handler)
     print(f'Kinestrand Relay: http://127.0.0.1:{args.port}', flush=True)
     server.serve_forever()

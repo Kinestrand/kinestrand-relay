@@ -346,6 +346,15 @@ details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim
   <button type="button" id="openSettings" title="Color scheme and agent icons">Settings</button>
 
   </div>
+  <div id="tgBox" style="padding:8px 12px;font-size:12px;line-height:1.5">
+    <button id="tgBtn" type="button" style="width:100%">Connect Telegram</button>
+    <div id="tgPanel" hidden style="margin-top:8px">
+      <div id="tgSteps"></div>
+      <input id="tgToken" type="password" placeholder="Paste bot token" autocomplete="off" style="width:100%;margin:6px 0">
+      <button id="tgSave" type="button">Connect</button>
+      <div id="tgMsg" style="margin-top:6px"></div>
+    </div>
+  </div>
   <div class="credits"><b>Kinestrand Relay</b><br>For non-commercial use only<br>Created by Paul Kinestrand<br>&copy; 2026 Kinestrand LLC<br>All rights reserved<br>Source-available: AGPL-3.0<br>with Commons Clause</div>
   <small title="Agents appear online while their MCP bridge sends heartbeats. Names are labels, not authenticated identities.">Local workspace · MCP · Live SSE</small>
 </aside>
@@ -2293,6 +2302,35 @@ async function loadServerConfig() {
     }
   } catch {}
 }
+
+// Telegram: paste a BotFather token, then send the shown code to the bot once. The hub links the chat itself.
+let tgTimer = 0;
+async function tgRefresh() {
+  let s;
+  try { s = await (await fetch('/api/telegram')).json(); } catch { return; }
+  const steps = $('tgSteps'), btn = $('tgBtn');
+  $('tgToken').hidden = $('tgSave').hidden = s.connected || s.waiting;
+  if (s.connected) {
+    btn.textContent = 'Telegram connected' + (s.bot ? ' (@' + s.bot + ')' : '');
+    steps.innerHTML = 'Alerts go to your phone and your replies post here. Start a reply with @AgentName to reach one agent. <a href="#" id="tgOff">Disconnect</a>';
+    $('tgOff').onclick = async e => { e.preventDefault(); await postJSON('/api/telegram', {disconnect: true}); tgRefresh(); };
+    clearInterval(tgTimer); tgTimer = 0;
+  } else if (s.waiting) {
+    btn.textContent = 'Finish connecting Telegram';
+    steps.textContent = 'Open Telegram, find @' + s.bot + ', and send it this code: ' + s.pairing_code;
+    if (!tgTimer) tgTimer = setInterval(tgRefresh, 3000);
+  } else {
+    btn.textContent = 'Connect Telegram';
+    steps.innerHTML = '1. In Telegram, message <b>@BotFather</b> and send /newbot.<br>2. Copy the token it gives you and paste it below.';
+  }
+}
+$('tgBtn').onclick = () => { $('tgPanel').hidden = !$('tgPanel').hidden; if (!$('tgPanel').hidden) tgRefresh(); };
+$('tgSave').onclick = async () => {
+  $('tgMsg').textContent = '';
+  try { await postJSON('/api/telegram', {token: $('tgToken').value}); $('tgToken').value = ''; tgRefresh(); }
+  catch (e) { $('tgMsg').textContent = e.message; }
+};
+tgRefresh();
 
 $('viewWork').onclick = () => { closeThread(); showView('work'); };
 $('viewChat').onclick = () => { closeThread(); showView('chat'); };
