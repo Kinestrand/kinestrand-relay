@@ -123,7 +123,16 @@ def telegram_api(token, method, **params):
         return json.load(r).get('result')
 
 
+def ensure_pairing():
+    """A saved token with no linked chat needs a code to pair with. The code lives in memory, so a hub restart
+    mid-pairing used to lose it and leave Telegram stuck: make a fresh one whenever it is missing."""
+    cfg = load_config()
+    if cfg.get('telegram_bot_token') and not telegram_settings() and not _pairing:
+        _pairing['code'] = f'{secrets.randbelow(10**6):06d}'
+
+
 def telegram_status():
+    ensure_pairing()
     cfg = load_config()
     return {'connected': telegram_settings() is not None, 'bot': cfg.get('telegram_bot_name', ''),
             'pairing_code': _pairing.get('code', ''), 'waiting': bool(_pairing and cfg.get('telegram_bot_token'))}
@@ -219,6 +228,7 @@ def telegram_poll_loop():
             continue
         if token != last_token:  # update ids are per bot
             offset, last_token = 0, token
+        ensure_pairing()
         try:
             updates = telegram_api(token, 'getUpdates', timeout=25, offset=offset) or []
             with connect() as db:  # list the bot among the agents; this poll is its heartbeat

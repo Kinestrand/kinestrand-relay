@@ -310,6 +310,25 @@ class ChatTest(unittest.TestCase):
                 self.assertEqual(server.load_config()['telegram_chat_id'], '7')
                 self.assertFalse(server.telegram_disconnect()['connected'])
 
+    def test_telegram_pairing_code_comes_back_after_a_hub_restart(self):
+        import server
+        from unittest.mock import patch
+
+        token = '123456:' + 'A' * 35
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, 'ROOT', Path(directory)), \
+                patch.object(server, 'registry_path', return_value=self.reg_file):
+            server.init_db()
+            cfg = Path(directory) / 'cfg.json'
+            with patch.dict(os.environ, {'KINESTRAND_RELAY_CONFIG': str(cfg)}), \
+                    patch.object(server, 'telegram_api', return_value={'username': 'demo_bot'}):
+                server.telegram_connect(token)
+                server._pairing.clear()  # what a restart does: token saved, code gone
+                status = server.telegram_status()
+                self.assertTrue(status['waiting'] and status['pairing_code'])
+                server.telegram_pair({'message': {'chat': {'id': 7, 'type': 'private'}, 'text': status['pairing_code']}}, token)
+                self.assertTrue(server.telegram_status()['connected'])
+                server.telegram_disconnect()
+
     def test_merging_projects_moves_everything_and_keeps_old_slug_working(self):
         import server
         from unittest.mock import patch
