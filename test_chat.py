@@ -81,6 +81,25 @@ class ChatTest(unittest.TestCase):
         ) as response:
             return json.load(response)
 
+    def test_rename_project_survives_registry_reload(self):
+        room = 'rename-test'
+        slug = 'demo-suite'
+        active = self.call('/api/room/project', {'room': room, 'project': slug})['active']
+        try:
+            self.call('/api/projects/rename', {'slug': slug, 'name': '  New title  '})
+            os.utime(self.reg_file, (time.time() + 5, time.time() + 5))
+            data = self.call('/api/projects?room=' + room)
+            self.assertEqual(data['active']['name'], 'New title')
+            project = next(p for p in data['projects'] if p['slug'] == slug)
+            self.assertEqual(project['name'], 'New title')
+            self.assertEqual(project['paths'], active['paths'])
+            for invalid in ({'slug': slug, 'name': ' '}, {'slug': 'never-created', 'name': 'Unknown'}):
+                with self.assertRaises(HTTPError) as error:
+                    self.call('/api/projects/rename', invalid)
+                self.assertEqual(error.exception.code, 400)
+        finally:
+            self.call('/api/projects/rename', {'slug': slug, 'name': active['name']})
+
     def test_explicit_project_knowledge(self):
         room = 'note-room'
         self.call('/api/projects', {'slug': 'notes-test', 'name': 'Notes Test'})

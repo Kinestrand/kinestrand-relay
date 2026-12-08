@@ -1152,6 +1152,14 @@ function projectMenu(p) {
   color.onclick = e => e.stopPropagation();
   color.onchange = () => { prefs.color[p.slug] = color.value; savePrefs(); };
   const hid = prefs.hidden.includes(p.slug), rem = isRemovedProject(p.slug);
+  box.append(btn('Rename', async () => {
+    const value = prompt('Project name', p.name || p.slug);
+    if (value === null || value.trim() === p.name) return;
+    try {
+      await postJSON('/api/projects/rename', {slug: p.slug, name: value.trim()});
+      await loadProjects();
+    } catch (e) { $('error').textContent = e.message; }
+  }));
   box.append(file, btn('Icon', () => file.click()), color);
   if (prefs.icon[p.slug]) box.append(btn('Clear icon', () => { delete prefs.icon[p.slug]; savePrefs(); }));
   if (prefs.color[p.slug]) box.append(btn('Clear color', () => { delete prefs.color[p.slug]; savePrefs(); }));

@@ -355,6 +355,8 @@ def init_db():
         # Repeat WORK: messages, so they show in the row they updated.
         db.execute('CREATE TABLE IF NOT EXISTS work_posts(work_id INTEGER NOT NULL, message_id INTEGER NOT NULL, '
                    'PRIMARY KEY(work_id, message_id))')
+        if 'name_pinned' not in {r['name'] for r in db.execute('PRAGMA table_info(projects)')}:
+            db.execute('ALTER TABLE projects ADD COLUMN name_pinned INTEGER NOT NULL DEFAULT 0')
         sync_registry_projects(db, force=True)
 
 
@@ -529,7 +531,9 @@ def sync_registry_projects(db, force=False):
             db.execute(
                 """
                 INSERT INTO projects(slug, name, paths, updated) VALUES(?, ?, ?, ?)
-                ON CONFLICT(slug) DO UPDATE SET name=excluded.name, paths=excluded.paths, updated=excluded.updated
+                ON CONFLICT(slug) DO UPDATE SET
+                    name=CASE WHEN projects.name_pinned THEN projects.name ELSE excluded.name END,
+                    paths=excluded.paths, updated=excluded.updated
                 """,
                 (slug, name, paths, now),
             )
@@ -1176,7 +1180,7 @@ class Handler(BaseHTTPRequestHandler):
         valid_paths = {
             '/api/uploads', '/api/knowledge', '/api/work',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
-            '/api/projects/merge',
+            '/api/projects/merge', '/api/projects/rename',
         }
         if path not in valid_paths:
             return self.reply({'error': 'Not found'}, 404)
@@ -1200,6 +1204,20 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == '/api/knowledge':
                 return self.reply(publish_note(data), 201)
+
+            if path == '/api/projects/rename':
+                slug, name = data.get('slug'), data.get('name')
+                if not isinstance(slug, str) or not slug.strip():
+                    raise ValueError('Project slug required')
+                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
+                    raise ValueError('Project name required (1-120 characters)')
+                with connect() as db:
+                    result = db.execute('UPDATE projects SET name=?, name_pinned=1, updated=? WHERE slug=? COLLATE NOCASE',
+                                        (name.strip(), time.time(), slug.strip()))
+                    if not result.rowcount:
+                        raise ValueError('Unknown project')
+                bump_state()
+                return self.reply({'slug': slug.strip().lower(), 'name': name.strip()})
 
             if path == '/api/projects/merge':
                 if not isinstance(data.get('source'), str) or not isinstance(data.get('target'), str):
