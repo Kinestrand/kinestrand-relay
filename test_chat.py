@@ -882,7 +882,8 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(image['type'], 'image/png')
         self.assertEqual(image['size'], len(self.image_bytes()))
         self.assertEqual(Path(image['local_path']).read_bytes(), self.image_bytes())
-        self.assertTrue(Path(image['local_path']).is_relative_to(self.root / 'uploads'))
+        # resolve() folds /var to /private/var on macOS and short names on Windows.
+        self.assertTrue(Path(image['local_path']).resolve().is_relative_to((self.root / 'uploads').resolve()))
         with urlopen(self.url + image['url']) as response:
             self.assertEqual(response.headers['Content-Type'], 'image/png')
             self.assertEqual(response.headers['X-Content-Type-Options'], 'nosniff')
@@ -1117,68 +1118,83 @@ class NeedsMigrationTest(unittest.TestCase):
     """An existing database has no kind column. Upgrade must unflag stale inbox rows and keep every message."""
 
     def test_upgrade_unflags_stale_requests_and_keeps_messages(self):
-        temp = tempfile.TemporaryDirectory()
-        root = Path(temp.name)
-        self.addCleanup(temp.cleanup)
-        shutil.copy(Path(__file__).parent / 'server.py', root / 'server.py')
-        db_path = root / 'chat.sqlite3'
-        now = time.time()
-        with sqlite3.connect(db_path) as db:
-            db.execute(
-                """CREATE TABLE messages(
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    room TEXT, agent TEXT, text TEXT, created REAL,
-                    recipient TEXT DEFAULT '*', project TEXT DEFAULT '',
-                    attachments TEXT NOT NULL DEFAULT '[]')"""
+        root = Path(tempfile.mkdtemp())
+        server = None
+        try:
+            shutil.copy(Path(__file__).parent / 'server.py', root / 'server.py')
+            db_path = root / 'chat.sqlite3'
+            now = time.time()
+            with sqlite3.connect(db_path) as db:
+                db.execute(
+                    """CREATE TABLE messages(
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        room TEXT, agent TEXT, text TEXT, created REAL,
+                        recipient TEXT DEFAULT '*', project TEXT DEFAULT '',
+                        attachments TEXT NOT NULL DEFAULT '[]')"""
+                )
+                db.executemany(
+                    'INSERT INTO messages(id, room, agent, text, created, recipient, project, attachments) VALUES(?,?,?,?,?,?,?,?)',
+                    [
+                        (1, 'migrate', 'Codex', 'Board is green. No merge and no restart without your yes?', now, 'Owner', '', '[]'),
+                        (2, 'migrate', 'Codex', '@Owner Codex, can you rerun the failing check?', now, 'Owner', '', '[]'),
+                        (3, 'migrate', 'Codex', '#3254\nOwner, should I merge this, or leave it open?', now, '*', '', '[]'),
+                        (4, 'migrate', 'PeerA', 'Needs Owner: pick a name.', now, '*', '', '[]'),
+                    ],
+                )
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                port = sock.getsockname()[1]
+            env = dict(os.environ)
+            env['KINESTRAND_RELAY_OWNER'] = 'Owner'
+            server = subprocess.Popen(
+                [sys.executable, str(root / 'server.py'), '--port', str(port)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
             )
-            db.executemany(
-                'INSERT INTO messages(id, room, agent, text, created, recipient, project, attachments) VALUES(?,?,?,?,?,?,?,?)',
-                [
-                    (1, 'migrate', 'Codex', 'Board is green. No merge and no restart without your yes?', now, 'Owner', '', '[]'),
-                    (2, 'migrate', 'Codex', '@Owner Codex, can you rerun the failing check?', now, 'Owner', '', '[]'),
-                    (3, 'migrate', 'Codex', '#3254\nOwner, should I merge this, or leave it open?', now, '*', '', '[]'),
-                    (4, 'migrate', 'PeerA', 'Needs Owner: pick a name.', now, '*', '', '[]'),
-                ],
-            )
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1', 0))
-            port = sock.getsockname()[1]
-        env = dict(os.environ)
-        env['KINESTRAND_RELAY_OWNER'] = 'Owner'
-        server = subprocess.Popen(
-            [sys.executable, str(root / 'server.py'), '--port', str(port)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-        )
-        self.addCleanup(lambda: (server.terminate(), server.communicate(timeout=5)))
-        url = f'http://127.0.0.1:{port}'
-        for _ in range(80):
-            try:
-                with urlopen(url + '/api/agents', timeout=2) as response:
-                    json.load(response)
-                break
-            except Exception:
-                time.sleep(0.05)
-        else:
-            server.terminate()
-            raise RuntimeError(server.stderr.read().decode('utf-8', 'replace')[-2000:])
+            url = f'http://127.0.0.1:{port}'
+            for _ in range(80):
+                try:
+                    with urlopen(url + '/api/agents', timeout=2) as response:
+                        json.load(response)
+                    break
+                except Exception:
+                    time.sleep(0.05)
+            else:
+                raise RuntimeError(server.stderr.read().decode('utf-8', 'replace')[-2000:])
 
-        def call(path, payload=None):
-            data = json.dumps(payload).encode() if payload is not None else None
-            with urlopen(Request(url + path, data=data, headers={'Content-Type': 'application/json'}), timeout=30) as response:
-                return json.load(response)
+            def call(path, payload=None):
+                data = json.dumps(payload).encode() if payload is not None else None
+                with urlopen(Request(url + path, data=data, headers={'Content-Type': 'application/json'}), timeout=30) as response:
+                    return json.load(response)
 
-        needs = {row['id']: row['reason'] for row in call('/api/work?room=migrate&agent=Owner')['needs']}
-        self.assertEqual(needs, {3: 'Question for you', 4: 'Needs you'})
-        rows = call('/api/messages?room=migrate&agent=Owner')['messages']
-        self.assertEqual([row['id'] for row in rows], [1, 2, 3, 4])
-        self.assertTrue(all(row['text'] for row in rows))
-        with sqlite3.connect(db_path) as db:
-            columns = {info[1] for info in db.execute('PRAGMA table_info(messages)')}
-            done = {row[0] for row in db.execute('SELECT message_id FROM needs_done')}
-            stored = db.execute('SELECT id, text FROM messages ORDER BY id').fetchall()
-        self.assertIn('kind', columns)
-        self.assertEqual(done, {1, 2})
-        self.assertEqual([row[0] for row in stored], [1, 2, 3, 4])
+            needs = {row['id']: row['reason'] for row in call('/api/work?room=migrate&agent=Owner')['needs']}
+            self.assertEqual(needs, {3: 'Question for you', 4: 'Needs you'})
+            rows = call('/api/messages?room=migrate&agent=Owner')['messages']
+            self.assertEqual([row['id'] for row in rows], [1, 2, 3, 4])
+            self.assertTrue(all(row['text'] for row in rows))
+            with sqlite3.connect(db_path) as db:
+                columns = {info[1] for info in db.execute('PRAGMA table_info(messages)')}
+                done = {row[0] for row in db.execute('SELECT message_id FROM needs_done')}
+                stored = db.execute('SELECT id, text FROM messages ORDER BY id').fetchall()
+            self.assertIn('kind', columns)
+            self.assertEqual(done, {1, 2})
+            self.assertEqual([row[0] for row in stored], [1, 2, 3, 4])
+        finally:
+            if server is not None and server.poll() is None:
+                server.terminate()
+                try:
+                    server.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.communicate(timeout=5)
+            # Windows keeps the database locked until the process has fully exited.
+            for _ in range(20):
+                try:
+                    shutil.rmtree(root)
+                    break
+                except PermissionError:
+                    time.sleep(0.1)
+            else:
+                shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == '__main__':
