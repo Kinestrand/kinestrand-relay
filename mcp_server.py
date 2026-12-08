@@ -268,12 +268,17 @@ def page_messages(result, limit=40, tail=False):
 TOOLS = [
     tool(
         'send_message',
-        'Send a chat message. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Optional project slug defaults to the room active project.',
+        'Send a chat message. Set kind=fyi for status, handoff, claim and ack posts. Set kind=decision or kind=approval only when the owner must act: an outside send, a delete, credentials, a purchase, a commit, a merge, a deploy or a restart, spend over 1 USD, or a direct choice. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Optional project slug defaults to the room active project.',
         {
             'room': room_prop,
             'recipient': {'type': 'string', 'default': '*', 'minLength': 1, 'maxLength': 240},
             'project': {'type': 'string', 'default': '', 'maxLength': 80},
             'text': {'type': 'string', 'default': '', 'maxLength': 16000},
+            'kind': {
+                'type': 'string',
+                'enum': ['decision', 'approval', 'fyi'],
+                'description': 'fyi for status, handoff, claim and ack. decision or approval only when the owner must act. Omit when the post is not one of those.',
+            },
             'image_paths': {'type': 'array', 'maxItems': 4, 'items': {'type': 'string', 'minLength': 1}, 'description': 'Absolute local paths to PNG, JPEG, GIF or WebP images, up to 8 MB each.'},
         },
         [],
@@ -424,6 +429,11 @@ def dispatch(method, params):
                     'recipient': recipient,
                     'text': text,
                 }
+                if values.get('kind') not in (None, ''):
+                    kind = _str_arg(values, 'kind', '', 1, 20).strip().lower()
+                    if kind not in ('decision', 'approval', 'fyi'):
+                        raise ValueError('kind must be decision, approval, or fyi')
+                    payload['kind'] = kind
                 if values.get('image_paths'):
                     payload['attachments'] = upload_images(values['image_paths'])
                 if project:

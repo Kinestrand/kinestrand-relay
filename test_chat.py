@@ -1009,5 +1009,177 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(self.call('/api/messages?room=durable')['messages'][0]['id'], sent['id'])
 
 
+    def _post(self, room, text, recipient='*', kind=None, agent='Codex'):
+        body = {'agent': agent, 'room': room, 'text': text, 'recipient': recipient}
+        if kind is not None:
+            body['kind'] = kind
+        return self.call('/api/messages', body)
+
+    def _reasons(self, room, viewer='Owner'):
+        return {row['id']: row['reason'] for row in self.call(f'/api/work?room={room}&agent={viewer}')['needs']}
+
+    def test_kind_fyi_is_never_waiting_and_decision_or_approval_is(self):
+        room = 'kind-posts'
+        plain = self._post(room, 'Hello from the board.')
+        fyi = self._post(room, 'Owner, should I merge this?', kind='fyi')
+        decision = self._post(room, 'Nightly status is green.', kind='decision')
+        approval = self._post(room, 'Spend is ready for sign-off.', kind='approval')
+        self.assertIsNone(plain['kind'])
+        self.assertEqual(fyi['kind'], 'fyi')
+        self.assertEqual(decision['kind'], 'decision')
+        self.assertEqual(approval['kind'], 'approval')
+        self.assertEqual(self._reasons(room), {decision['id']: 'Decision', approval['id']: 'Approval'})
+        self.assertNotIn(fyi['id'], self._reasons(room))
+        with self.assertRaises(HTTPError) as error:
+            self._post(room, 'Owner, choose one?', kind='question')
+        self.assertEqual(error.exception.code, 400)
+
+    def test_status_without_your_yes_stays_unflagged(self):
+        room = 'status-yes'
+        self._post(room, 'Owner, board is green. No merge and no restart without your yes.', 'Owner')
+        self._post(room, 'Owner, board is green. No merge and no restart without your yes?', 'Owner')
+        self._post(room, 'Owner, if you want, the longer log is on disk.')
+        self._post(room, 'Owner, I will hold the deploy until you say otherwise.')
+        self.assertEqual(self._reasons(room), {})
+
+    def test_question_to_another_agent_or_in_a_quote_stays_unflagged(self):
+        room = 'ask-codex'
+        self._post(room, 'Codex, can you rerun the suite?', 'Owner')
+        self._post(room, '@Owner Codex, can you rerun the failing check?', 'Owner')
+        self._post(room, 'Owner, the check is `ready?` in the script. Build is green.')
+        self._post(room, 'Owner, the log says "ship it?" and the build is green.')
+        self._post(room, 'Owner, board is green.\n> should we restart?')
+        self.assertEqual(self._reasons(room), {})
+
+    def test_issue_style_question_to_the_viewer_is_flagged(self):
+        room = 'issue-3254'
+        owner_q = self._post(room, '#3254\nOwner, should I merge this, or leave it open?')
+        needs = self._post(room, 'Needs Owner: pick a name.')
+        request = self._post(room, 'Owner, can you confirm the title')
+        paul_q = self._post(room, '#3254\nPaul, should I merge this, or leave it open?')
+        found = self._reasons(room)
+        self.assertEqual(found[owner_q['id']], 'Question for you')
+        self.assertEqual(found[needs['id']], 'Needs you')
+        self.assertEqual(found[request['id']], 'Request for you')
+        self.assertNotIn(paul_q['id'], found)
+        paul = self._reasons(room, 'Paul')
+        self.assertEqual(paul[paul_q['id']], 'Question for you')
+        self.assertNotIn(owner_q['id'], paul)
+
+    def test_not_for_me_clears_one_flag_and_keeps_the_message(self):
+        room = 'not-for-me'
+        post = self._post(room, '#3254\nOwner, should I merge this?', kind='decision')
+        self.assertEqual(self._reasons(room), {post['id']: 'Decision'})
+        self.call('/api/work', {'agent': 'Owner', 'dismiss': post['id']})
+        self.assertEqual(self._reasons(room), {})
+        rows = self.call(f'/api/messages?room={room}&agent=Owner')['messages']
+        self.assertEqual([(row['id'], row['text'], row['kind']) for row in rows],
+                         [(post['id'], '#3254\nOwner, should I merge this?', 'decision')])
+
+    def test_readme_tells_agents_when_to_set_kind(self):
+        readme = (Path(__file__).parent / 'README.md').read_text(encoding='utf-8')
+        self.assertIn('kind=fyi', readme)
+        self.assertIn('kind=decision', readme)
+        self.assertIn('kind=approval', readme)
+        for phrase in ('outside send', 'deletes', 'credentials', 'purchases', 'commits',
+                       'merges', 'deploys', 'restarts', '1 USD'):
+            self.assertIn(phrase, readme)
+
+    def test_mcp_send_message_accepts_kind(self):
+        proc = subprocess.Popen(
+            [sys.executable, str(self.root / 'mcp_server.py'), '--agent', 'Codex', '--url', self.url],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            def rpc(method, params=None):
+                proc.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}}) + '\n')
+                proc.stdin.flush()
+                return json.loads(proc.stdout.readline())
+
+            self.assertIn('result', rpc('initialize', {'protocolVersion': '2025-06-18'}))
+            tools = rpc('tools/list')['result']['tools']
+            send = next(tool for tool in tools if tool['name'] == 'send_message')
+            self.assertIn('kind', send['inputSchema']['properties'])
+            self.assertIn('fyi', send['description'])
+            self.assertIn('decision', send['description'])
+            sent = rpc('tools/call', {'name': 'send_message', 'arguments': {
+                'room': 'mcp-kind', 'text': 'Ack: claimed the task', 'kind': 'fyi'}})
+            self.assertNotIn('error', sent)
+            body = json.loads(sent['result']['content'][0]['text'])
+            self.assertEqual(body['kind'], 'fyi')
+            self.assertNotIn(body['id'], self._reasons('mcp-kind'))
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=5)
+
+
+class NeedsMigrationTest(unittest.TestCase):
+    """An existing database has no kind column. Upgrade must unflag stale inbox rows and keep every message."""
+
+    def test_upgrade_unflags_stale_requests_and_keeps_messages(self):
+        temp = tempfile.TemporaryDirectory()
+        root = Path(temp.name)
+        self.addCleanup(temp.cleanup)
+        shutil.copy(Path(__file__).parent / 'server.py', root / 'server.py')
+        db_path = root / 'chat.sqlite3'
+        now = time.time()
+        with sqlite3.connect(db_path) as db:
+            db.execute(
+                """CREATE TABLE messages(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    room TEXT, agent TEXT, text TEXT, created REAL,
+                    recipient TEXT DEFAULT '*', project TEXT DEFAULT '',
+                    attachments TEXT NOT NULL DEFAULT '[]')"""
+            )
+            db.executemany(
+                'INSERT INTO messages(id, room, agent, text, created, recipient, project, attachments) VALUES(?,?,?,?,?,?,?,?)',
+                [
+                    (1, 'migrate', 'Codex', 'Board is green. No merge and no restart without your yes?', now, 'Owner', '', '[]'),
+                    (2, 'migrate', 'Codex', '@Owner Codex, can you rerun the failing check?', now, 'Owner', '', '[]'),
+                    (3, 'migrate', 'Codex', '#3254\nOwner, should I merge this, or leave it open?', now, '*', '', '[]'),
+                    (4, 'migrate', 'PeerA', 'Needs Owner: pick a name.', now, '*', '', '[]'),
+                ],
+            )
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            port = sock.getsockname()[1]
+        env = dict(os.environ)
+        env['KINESTRAND_RELAY_OWNER'] = 'Owner'
+        server = subprocess.Popen(
+            [sys.executable, str(root / 'server.py'), '--port', str(port)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+        )
+        self.addCleanup(lambda: (server.terminate(), server.communicate(timeout=5)))
+        url = f'http://127.0.0.1:{port}'
+        for _ in range(80):
+            try:
+                with urlopen(url + '/api/agents', timeout=2) as response:
+                    json.load(response)
+                break
+            except Exception:
+                time.sleep(0.05)
+        else:
+            server.terminate()
+            raise RuntimeError(server.stderr.read().decode('utf-8', 'replace')[-2000:])
+
+        def call(path, payload=None):
+            data = json.dumps(payload).encode() if payload is not None else None
+            with urlopen(Request(url + path, data=data, headers={'Content-Type': 'application/json'}), timeout=30) as response:
+                return json.load(response)
+
+        needs = {row['id']: row['reason'] for row in call('/api/work?room=migrate&agent=Owner')['needs']}
+        self.assertEqual(needs, {3: 'Question for you', 4: 'Needs you'})
+        rows = call('/api/messages?room=migrate&agent=Owner')['messages']
+        self.assertEqual([row['id'] for row in rows], [1, 2, 3, 4])
+        self.assertTrue(all(row['text'] for row in rows))
+        with sqlite3.connect(db_path) as db:
+            columns = {info[1] for info in db.execute('PRAGMA table_info(messages)')}
+            done = {row[0] for row in db.execute('SELECT message_id FROM needs_done')}
+            stored = db.execute('SELECT id, text FROM messages ORDER BY id').fetchall()
+        self.assertIn('kind', columns)
+        self.assertEqual(done, {1, 2})
+        self.assertEqual([row[0] for row in stored], [1, 2, 3, 4])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

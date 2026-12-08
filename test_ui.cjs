@@ -212,23 +212,43 @@ test('checkPageCopy does not block reload on #identity or #room unless focused o
   assert.equal(reloaded, 1);
 });
 
-test('rememberVisibleReport clears waitingOnViewer only for addressed agent or #id', () => {
+test('waiting cards use the server needs list and Not for me clears one post', async () => {
+  assert.doesNotMatch(html, /function asksViewer\(/);
+  assert.doesNotMatch(html, /your \(call\|decision\|approval\|yes\|input\|choice\)/);
+  const posts = [];
   const ctx = vm.createContext({
     latestByAgent: new Map(),
     latestByPair: new Map(),
     projectStats: new Map(),
-    waitingOnViewer: [],
-    viewerName: () => 'owner', OWNER: 'Owner',
+    waitingOnViewer: [{id: 1, agent: 'Codex'}],
+    viewerName: () => 'owner',
+    OWNER: 'Owner',
+    viewerAgent: () => 'Owner',
+    postJSON: async (path, body) => { posts.push({path, body}); return {}; },
+    loadWork: async () => {},
   });
-  vm.runInContext(block('function viewerNames(', '\n}'), ctx);
-  vm.runInContext(block('function sentToViewer(', '\n}'), ctx);
-  vm.runInContext(block('function asksViewer(', '\n}'), ctx);
+  vm.runInContext(block('function applyServerNeeds(', '\n}'), ctx);
   vm.runInContext(block('function rememberVisibleReport(', '\n}'), ctx);
-  ctx.rememberVisibleReport({id: 90, agent: 'Codex', recipient: 'Owner', text: 'FYI: finished the build, nothing needed.'});
-  assert.strictEqual(ctx.waitingOnViewer.length, 0, 'a status update must not count as waiting on you');
-  ctx.rememberVisibleReport({id: 1, agent: 'Codex', recipient: 'Owner', text: 'Question 1?'});
-  ctx.rememberVisibleReport({id: 2, agent: 'PeerB', recipient: 'Owner', text: 'Question 2?'});
-  assert.equal(ctx.waitingOnViewer.length, 2);
-  ctx.rememberVisibleReport({id: 3, agent: 'Owner', recipient: 'Codex', text: 'Answer for Codex'});
-  assert.deepEqual(ctx.waitingOnViewer.map(r => r.agent), ['PeerB']);
+  vm.runInContext(block('async function notForMe(', '\n}'), ctx);
+  ctx.rememberVisibleReport({id: 90, agent: 'Codex', recipient: 'Owner', text: 'No merge and no restart without your yes'});
+  ctx.rememberVisibleReport({id: 91, agent: 'Codex', recipient: 'Owner', text: 'Codex, can you rerun the suite?'});
+  ctx.rememberVisibleReport({id: 92, agent: 'Codex', recipient: 'Owner', text: '#3254\nOwner, should I merge this?'});
+  assert.deepEqual(ctx.waitingOnViewer, [{id: 1, agent: 'Codex'}], 'a loaded post must not flag itself');
+  ctx.applyServerNeeds([
+    {id: 92, agent: 'Codex', recipient: '*', text: '#3254\nOwner, should I merge this?', reason: 'Question for you', created: 10, project: 'Demo'},
+    {id: 0, agent: 'Codex', text: 'skip'},
+  ]);
+  assert.equal(ctx.waitingOnViewer.length, 1);
+  assert.equal(ctx.waitingOnViewer[0].reason, 'Question for you');
+  assert.equal(ctx.waitingOnViewer[0].project, 'demo');
+  await ctx.notForMe(92);
+  assert.equal(JSON.stringify(posts), JSON.stringify([{path: '/api/work', body: {agent: 'Owner', dismiss: 92}}]));
+  const need = block('function needRow(', '\n}\n\nlet selectedGraph');
+  const decision = block('function decisionCard(', '\n}');
+  const dash = block('function renderDashboard(', '\n}\n\n// Fills the composer');
+  for (const source of [need, decision, dash]) assert.match(source, /notForMeButton\(/);
+  assert.match(html, /'Not for me'/);
+  assert.match(decision, /state: item\.owner \? 'working' : 'open'/);
+  assert.match(need, /need\.reason/);
+  assert.doesNotMatch(need, /'Dismiss'/);
 });
