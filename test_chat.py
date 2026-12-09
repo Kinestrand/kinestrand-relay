@@ -1058,6 +1058,13 @@ class ChatTest(unittest.TestCase):
     def _reasons(self, room, viewer='Owner'):
         return {row['id']: row['reason'] for row in self.call(f'/api/work?room={room}&agent={viewer}')['needs']}
 
+    def test_status_denies_a_request(self):
+        room = 'status-denial'
+        self._post(room, 'Nothing from GrokBot needs your input right now.', 'Owner')
+        self._post(room, "We aren't waiting on you. We don't need your approval.", 'Owner')
+        real = self._post(room, 'Nothing needs your input here. Please confirm the other change.', 'Owner')
+        self.assertEqual(list(self._reasons(room)), [real['id']])
+
     def test_reply_clears_only_the_displayed_question(self):
         room = 'question-age'
         self._post(room, 'No restart without your yes', 'Owner')

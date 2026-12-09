@@ -821,6 +821,9 @@ _NEGATED_RE = re.compile(
     r'\bno\b(?:[^.?\n])*?\bwithout your (?:yes|approval|input|decision|call|ok)\b\??'
     r'|\bwithout your (?:yes|approval|input|decision|call|ok)\b\??'
     r'|\buntil you say\b'
+    r"|\b(?:nothing(?: from [\w.-]+)? needs|(?:do not|does not|don't|doesn't|won't|no longer) need)"
+    r"\s+your\s+(?:answer|decision|approval|input|yes|ok|call)\b"
+    r"|\b(?:no one is|nobody is|isn't|aren't|not) waiting (?:on|for) you\b"
     r'|\bif you want\b',
     re.I)
 _REQUEST_RE = re.compile(
