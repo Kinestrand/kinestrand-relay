@@ -355,6 +355,10 @@ def init_db():
         # Repeat WORK: messages, so they show in the row they updated.
         db.execute('CREATE TABLE IF NOT EXISTS work_posts(work_id INTEGER NOT NULL, message_id INTEGER NOT NULL, '
                    'PRIMARY KEY(work_id, message_id))')
+        if 'kind' not in cols:
+            db.execute('ALTER TABLE messages ADD COLUMN kind TEXT')
+            # Rows already in the inbox were flagged by the old question-mark rule. Clear the ones the new rule rejects.
+            reevaluate_viewer_needs(db, OWNER_LABEL)
         if 'name_pinned' not in {r['name'] for r in db.execute('PRAGMA table_info(projects)')}:
             db.execute('ALTER TABLE projects ADD COLUMN name_pinned INTEGER NOT NULL DEFAULT 0')
         sync_registry_projects(db, force=True)
@@ -791,17 +795,218 @@ def apply_work_lines(db, room, name, project, text, message_id):
     return touched
 
 
-def needs_viewer(db, room, viewer):
-    """Questions to the viewer from the last 72 hours that are neither answered nor dismissed."""
+MESSAGE_KINDS = {'decision', 'approval', 'fyi'}
+_FENCE_RE = re.compile(r'```.*?```', re.S)
+_CODE_RE = re.compile(r'`[^`\n]*`')
+_QUOTE_LINE_RE = re.compile(r'^[ \t]*>[^\n]*', re.M)
+_QUOTED_RE = re.compile(r'"(?:[^"\\]|\\.)*"|“[^”]*”')
+_URL_RE = re.compile(r'https?://\S+')
+_NEGATED_RE = re.compile(
+    r'\bno\b(?:[^.?\n])*?\bwithout your (?:yes|approval|input|decision|call|ok)\b\??'
+    r'|\bwithout your (?:yes|approval|input|decision|call|ok)\b\??'
+    r'|\buntil you say\b'
+    r'|\bif you want\b',
+    re.I)
+_REQUEST_RE = re.compile(
+    r'\b(?:please\s+(?:reply|answer|decide|confirm|approve|advise|choose)'
+    r'|needs?\s+your\s+(?:answer|decision|approval|input|yes|ok|call)'
+    r'|your\s+(?:call|decision|approval|input|choice)'
+    r'|do\s+you\s+(?:want|confirm|approve)'
+    r'|should\s+(?:i|we)\b'
+    r'|(?:can|could)\s+you\b'
+    r'|waiting\s+(?:on|for)\s+you'
+    r'|reply\s+needed)\b',
+    re.I)
+_AGENT_LIKE_RE = re.compile(r'[A-Z](?:[a-z0-9_.-]*[a-z][A-Za-z0-9_.-]*)')
+_STOP_VOCATIVE = {
+    'yes', 'no', 'ok', 'okay', 'thanks', 'thank', 'please', 'also', 'and', 'but', 'so', 'wait',
+    'hey', 'hi', 'hello', 'oh', 'well', 'right', 'sure', 'now', 'then', 'here', 'there', 'this',
+    'that', 'note', 'status', 'update', 'done', 'shipped', 'fyi', 'heads', 'quick', 'just',
+    'maybe', 'sorry', 'great', 'good', 'nice', 'wow', 'ah', 'hmm', 'meanwhile', 'instead',
+    'otherwise', 'today', 'tomorrow', 'yesterday', 'morning', 'afternoon', 'evening', 'if',
+    'when', 'after', 'before', 'still', 'not', 'all', 'everyone', 'the', 'it', 'we', 'you',
+    'board', 'build', 'test', 'tests', 'ship', 'merge', 'deploy', 'restart',
+}
+
+
+def _col(msg, key):
+    try:
+        if key not in msg.keys():
+            return None
+    except AttributeError:
+        return None
+    return msg[key]
+
+
+def viewer_aliases(viewer):
+    """Names that mean this viewer. The configured owner is also plain "owner"."""
+    names = {(viewer or '').strip().lower()}
+    if names & {OWNER_NAME, 'owner'}:
+        names.update({OWNER_NAME, 'owner', OWNER_LABEL.lower()})
+    return {name for name in names if name}
+
+
+def message_kind(value):
+    """decision, approval, fyi, or None. Anything else is refused."""
+    if value is None or value == '':
+        return None
+    if not isinstance(value, str):
+        raise ValueError('kind must be decision, approval, or fyi')
+    kind = value.strip().lower()
+    if kind not in MESSAGE_KINDS:
+        raise ValueError('kind must be decision, approval, or fyi')
+    return kind
+
+
+def _ask_text(text):
+    """Drop quotes, code, URLs, and negated approval lines before looking for a real ask."""
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    text = _FENCE_RE.sub(' ', text)
+    text = _CODE_RE.sub(' ', text)
+    text = _QUOTE_LINE_RE.sub(' ', text)
+    text = _QUOTED_RE.sub(' ', text)
+    text = _URL_RE.sub(' ', text)
+    return _NEGATED_RE.sub(' ', text)
+
+
+def _mention_party(name, names):
+    low = name.lower().strip('.')
+    if low in names:
+        return 'viewer'
+    if low in {'all', 'everyone'}:
+        return None
+    return 'other'
+
+
+def _governing_party(segment, names):
+    """Who a question or request is spoken to: the viewer, another agent, or nobody named."""
+    marks = []
+    lead = re.match(r'\s*@([A-Za-z0-9_.-]{1,80})\b', segment)
+    if lead:
+        party = _mention_party(lead.group(1), names)
+        if party:
+            marks.append((lead.start(1), party))
+    for match in re.finditer(r'(?<![A-Za-z0-9_.@])@([A-Za-z0-9_.-]{1,80})\s*[,:]', segment):
+        party = _mention_party(match.group(1), names)
+        if party:
+            marks.append((match.start(1), party))
+    for match in re.finditer(r'(?<![A-Za-z0-9_.@])([A-Za-z][\w.-]{1,79})\s*[,:]', segment):
+        name = match.group(1)
+        low = name.lower()
+        if low in _STOP_VOCATIVE or not _AGENT_LIKE_RE.fullmatch(name):
+            continue
+        marks.append((match.start(1), 'viewer' if low in names else 'other'))
+    if not marks:
+        return None
+    marks.sort()
+    return marks[-1][1]
+
+
+def _addressed_to_viewer(text, recipient, names):
+    targets = [part.strip().lower() for part in (recipient or '*').split(',') if part.strip()]
+    if any(name in targets for name in names):
+        return True
+    for name in names:
+        me = re.escape(name)
+        if re.search(rf'(?<![A-Za-z0-9_.-])@{me}(?![A-Za-z0-9_-])', text, re.I):
+            return True
+        if re.search(rf'(?<![A-Za-z0-9_.-]){me}\s*[,:]', text, re.I):
+            return True
+    return False
+
+
+def _needs_line(text, names):
+    for name in names:
+        if re.search(rf'^Needs {re.escape(name)}:', text or '', re.I | re.M):
+            return True
+    return False
+
+
+def _question_for_viewer(text, names):
+    for match in re.finditer(r'[^?\n]*\?', text):
+        if _governing_party(match.group(0), names) != 'other':
+            return True
+    return False
+
+
+def _request_for_viewer(text, names):
+    for part in re.split(r'\n|(?<=[.!])\s+', text):
+        if _REQUEST_RE.search(part) and _governing_party(part, names) != 'other':
+            return True
+    return False
+
+
+def needs_viewer(msg, viewer):
+    """Short reason this post needs the viewer, or '' when it does not.
+
+    decision and approval always need the viewer. fyi never does.
+    With no kind, the post must address the viewer and ask them something.
+    A Needs line counts. A question or request spoken to another agent does not.
+    "without your yes", "until you say", and "if you want" do not.
+    A question mark inside a quote, a code span, or a URL does not.
+    """
+    sender = str(_col(msg, 'agent') or '')
+    names = viewer_aliases(viewer)
+    if sender.lower() in names:
+        return ''
+    kind = str(_col(msg, 'kind') or '').strip().lower()
+    if kind == 'fyi':
+        return ''
+    if kind == 'decision':
+        return 'Decision'
+    if kind == 'approval':
+        return 'Approval'
+    text = str(_col(msg, 'text') or '')
+    if _needs_line(text, names):
+        return 'Needs you'
+    if not _addressed_to_viewer(text, str(_col(msg, 'recipient') or '*'), names):
+        return ''
+    cleaned = _ask_text(text)
+    if _question_for_viewer(cleaned, names):
+        return 'Question for you'
+    if _request_for_viewer(cleaned, names):
+        return 'Request for you'
+    return ''
+
+
+def legacy_needs_viewer(text, recipient, viewer):
+    """Previous inbox rule. An upgrade uses it to find rows that should no longer be flagged."""
     me = re.escape(viewer)
-    mention = re.compile(rf'(?<![A-Za-z0-9_.-])@{me}(?![A-Za-z0-9_-])', re.I)
-    opening = re.compile(rf'^(?:[\w.-]+:\s*)?@?{me}[,:]', re.I)
-    marker = re.compile(rf'^Needs {me}:', re.I | re.M)
+    mention = re.search(rf'(?<![A-Za-z0-9_.-])@{me}(?![A-Za-z0-9_-])', text or '', re.I)
+    opening = re.search(rf'^(?:[\w.-]+:\s*)?@?{me}[,:]', text or '', re.I)
+    marker = re.search(rf'^Needs {me}:', text or '', re.I | re.M)
+    targets = [part.strip().lower() for part in (recipient or '*').split(',')]
+    asked = viewer.lower() in targets or bool(mention) or bool(opening)
+    body = re.sub(r'https?://\S+', '', text or '')
+    return bool(marker or (asked and '?' in body))
+
+
+def reevaluate_viewer_needs(db, viewer):
+    """Unflag recent rows the old rule listed and the new rule does not. Never deletes messages."""
+    horizon = time.time() - NEEDS_SECONDS
+    now = time.time()
+    rows = db.execute(
+        'SELECT id, agent, text, recipient, kind FROM messages WHERE created>?',
+        (horizon,),
+    )
+    for row in rows:
+        if (row['agent'] or '').lower() == viewer.lower():
+            continue
+        if legacy_needs_viewer(row['text'], row['recipient'], viewer) and not needs_viewer(row, viewer):
+            db.execute(
+                'INSERT OR IGNORE INTO needs_done(message_id, created) VALUES(?, ?)',
+                (row['id'], now),
+            )
+
+
+def viewer_need_rows(db, room, viewer):
+    """Posts that need this viewer, newest first, each with a short reason. Answered and dismissed posts are left out."""
     done = {r['message_id'] for r in db.execute('SELECT message_id FROM needs_done')}
     pending = {}
-    rows = db.execute(f'SELECT id,agent,text,created,recipient,project FROM messages '
-                      f'WHERE room=? AND created>? AND {VISIBLE} ORDER BY id',
-                      (room, time.time() - NEEDS_SECONDS, viewer, viewer, viewer))
+    rows = db.execute(
+        f'SELECT id,agent,text,created,recipient,project,kind FROM messages '
+        f'WHERE room=? AND created>? AND {VISIBLE} ORDER BY id',
+        (room, time.time() - NEEDS_SECONDS, viewer, viewer, viewer))
     for row in rows:
         text, sender = row['text'] or '', row['agent'] or ''
         to = [p.strip().lower() for p in (row['recipient'] or '*').split(',')]
@@ -815,9 +1020,11 @@ def needs_viewer(db, room, viewer):
                         or re.search(rf'(?<![A-Za-z0-9_.-])@{re.escape(name)}(?![A-Za-z0-9_-])', text, re.I)):
                     del pending[ident]
             continue
-        asked = viewer.lower() in to or mention.search(text) or opening.search(text)
-        if marker.search(text) or (asked and '?' in re.sub(r'https?://\S+', '', text)):
-            pending[row['id']] = dict(row)
+        reason = needs_viewer(row, viewer)
+        if reason:
+            item = dict(row)
+            item['reason'] = reason
+            pending[row['id']] = item
     return [item for ident, item in sorted(pending.items(), reverse=True) if ident not in done]
 
 
@@ -853,7 +1060,7 @@ def work_data(room, viewer):
             w['heard'] = max(w['updated'], spoke)
             # Someone else editing the row is not word from the owner.
             w['owner_heard'] = max(spoke, w['updated'] if w['updated_by'].lower() == w['owner'].lower() else 0)
-        return {'work': work, 'needs': needs_viewer(db, room, viewer), 'states': WORK_STATES}
+        return {'work': work, 'needs': viewer_need_rows(db, room, viewer), 'states': WORK_STATES}
 
 
 def edit_work(data):
@@ -1317,9 +1524,10 @@ class Handler(BaseHTTPRequestHandler):
                     project = merged_slug(db, explicit_project.strip())
                     if not project:
                         project = active_project_for_room(db, room)['slug']
+                    kind = message_kind(data.get('kind'))
                     cur = db.execute(
-                        'INSERT INTO messages(room, agent, text, created, recipient, project, attachments) VALUES(?, ?, ?, ?, ?, ?, ?)',
-                        (room, name, text, time.time(), recipient, project, json.dumps(attachments)),
+                        'INSERT INTO messages(room, agent, text, created, recipient, project, attachments, kind) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',
+                        (room, name, text, time.time(), recipient, project, json.dumps(attachments), kind),
                     )
                     result = message_data(
                         db.execute('SELECT * FROM messages WHERE id=?', (cur.lastrowid,)).fetchone(),

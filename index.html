@@ -651,7 +651,7 @@ function clockTime(seconds) {
 
 const STATES = {
   stuck: ['Stuck', 'Latest message says BLOCK'],
-  waiting: ['Waiting', 'Sent you a message after your last post'],
+  waiting: ['Waiting', 'A decision or approval is waiting on you'],
   working: ['Working', 'Online and posted in the last 15 minutes'],
   idle: ['Idle', 'Online, no post in the last 15 minutes'],
   silent: ['Silent', 'No heartbeat from this agent'],
@@ -682,9 +682,44 @@ function sentToViewer(report) {
   return new RegExp('(^|[^A-Za-z0-9_.-])@(?:' + safe + ')(?![A-Za-z0-9_-])', 'i').test(report.text);
 }
 
-// A message to you only counts as Waiting when it asks something; status updates and FYIs do not.
-function asksViewer(text) {
-  return /\?/.test(text) || /\b(please (reply|answer|decide|confirm|approve|advise|choose)|need(s)? (your|an?) (answer|decision|approval|input|yes|ok|call)|your (call|decision|approval|yes|input|choice)\b|do you (want|confirm|approve)|should (i|we)|can you|could you|waiting (on|for) you|awaiting|reply needed)/i.test(text);
+// Waiting comes from the server needs list. This only remembers the latest post for the dashboard.
+function applyServerNeeds(needs) {
+  waitingOnViewer = (Array.isArray(needs) ? needs : []).map(need => ({
+    id: Number(need.id) || 0,
+    agent: String(need.agent || ''),
+    project: String(need.project || 'shared').toLowerCase(),
+    text: String(need.text || ''),
+    created: Number(need.created) || 0,
+    recipient: String(need.recipient || '*'),
+    reason: String(need.reason || ''),
+  })).filter(need => need.id && need.agent);
+}
+
+function waitingQuestion(agentName) {
+  let asked = null;
+  for (const item of waitingOnViewer) {
+    if (item.agent !== agentName) continue;
+    if (!asked || item.created < asked.created) asked = item;
+  }
+  return asked;
+}
+
+function applyViewerReply(message) {
+  if (String(message.agent || '').toLowerCase() !== viewerName()) return;
+  const text = String(message.text || '');
+  const named = [...text.matchAll(/#(\d{1,9})(?!\d)/g)].map(match => Number(match[1]))
+    .filter(id => waitingOnViewer.some(item => item.id === id));
+  if (named.length) {
+    const drop = new Set(named);
+    waitingOnViewer = waitingOnViewer.filter(item => !drop.has(item.id));
+    return;
+  }
+  const toList = String(message.recipient || '*').split(',').map(name => name.trim().toLowerCase()).filter(name => name && name !== '*');
+  waitingOnViewer = waitingOnViewer.filter(item => {
+    const from = item.agent.toLowerCase();
+    const mentioned = new RegExp('(^|[^A-Za-z0-9_.-])@' + from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_-])', 'i').test(text);
+    return !(toList.includes(from) || mentioned);
+  });
 }
 
 function rememberVisibleReport(message) {
@@ -701,19 +736,7 @@ function rememberVisibleReport(message) {
   stats.count += 1;
   stats.latest = report;
   projectStats.set(report.project, stats);
-  if (report.agent.toLowerCase() === viewerName()) {
-    const namedIds = new Set([...report.text.matchAll(/#(\d{1,9})(?!\d)/g)].map(m => Number(m[1])));
-    const toList = report.recipient.split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== '*');
-    const mentionMatches = name => new RegExp('(^|[^A-Za-z0-9_.-])@' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_-])', 'i').test(report.text);
-    waitingOnViewer = waitingOnViewer.filter(item => {
-      if (namedIds.size) return !namedIds.has(item.id);
-      const from = item.agent.toLowerCase();
-      return !(toList.includes(from) || mentionMatches(from));
-    });
-  } else if (sentToViewer(report) && asksViewer(report.text)) {
-    waitingOnViewer.push(report);
-    if (waitingOnViewer.length > 50) waitingOnViewer.shift();
-  }
+  applyViewerReply(report);
 }
 
 function agentState(agent) {
@@ -759,7 +782,7 @@ function renderDashboard() {
   renderClock();
   if (!STATES[stateFilter]) stateFilter = '';
   const signature = JSON.stringify([knownAgents.map(a => [a.name, a.online]), projectsList.map(p => [p.slug, p.name]),
-    [...latestByPair.values()].map(r => r.id), [...projectStats.values()].map(s => s.count), waitingOnViewer.map(r => r.id),
+    [...latestByPair.values()].map(r => r.id), [...projectStats.values()].map(s => s.count), waitingOnViewer.map(r => [r.id, r.reason]),
     projectFilter, stateFilter, [...openRows], viewerName(), Math.floor(Date.now() / 60000)]);
   if (signature === lastRender) return;
   lastRender = signature;
@@ -815,15 +838,17 @@ function renderDashboard() {
     row.dataset.key = key;
     row.setAttribute('aria-expanded', String(openRows.has(key)));
     row.onclick = () => toggleOpen(key);
+    const asked = waitingQuestion(report.agent) || report;
     row.append(el('span', 'nm', report.agent + (count > 1 ? ' (' + count + ')' : ''),
-      count + ' message' + (count > 1 ? 's' : '') + ' to you since your last post. Latest shown. ' + formatProjectName(report.project)),
-      el('span', 'msg', report.text),
-      el('span', 'num', dashboardAge(report.created) + ' · ' + clockTime(report.created), dashboardTime(report.created)),
-      el('span', 'status-chip', 'Open', 'Not answered yet'));
+      'Question #' + asked.id + '. ' + formatProjectName(asked.project || report.project)),
+      el('span', 'msg', asked.text),
+      el('span', 'num', dashboardAge(asked.created) + ' · ' + clockTime(asked.created), 'Question #' + asked.id + ': ' + dashboardTime(asked.created)),
+      el('span', 'status-chip', asked.reason || 'Open', asked.reason || 'Not answered yet'));
     waitList.append(row);
-    // The row only opens the message; this is the way to answer it. It fills the composer so the reply posts like any other.
-    const reply = replyButton(report, 'wr:');
-    waitList.append(reply);
+    // The row only opens the message; these act on the same question the clock names.
+    const reply = replyButton(asked, 'wr:');
+    const clear = notForMeButton('wn:' + report.agent, () => notForMe(waitingOnViewer.filter(item => item.agent === report.agent).map(item => item.id)), 'wait-reply');
+    waitList.append(reply, clear);
   }
   if (!waitingOnViewer.length) waitList.append(el('div', 'empty', 'Nothing since your last message'));
 
@@ -881,19 +906,34 @@ function renderDashboard() {
     card.onclick = () => toggleOpen(key);
     const head = el('span', 'hd');
     head.append(el('span', 'nm', a.name, a.name), stateMark(state));
-    const when = report?.created || a.seen;
-    const sub = el('span', 'sub', (report ? formatProjectName(report.project) + ' · ' : '') + dashboardAge(when),
-      'Last message: ' + dashboardTime(report?.created) + '. Last heartbeat: ' + dashboardTime(a.seen));
-    card.append(head, sub, el('span', 'msg', report ? report.text : 'No message loaded'));
-    // A card is a button and only opens the message; a Waiting card also gets the way to answer it.
-    const asked = state === 'waiting' && waitingOnViewer.filter(r => r.agent === a.name).at(-1);
+    const asked = state === 'waiting' ? waitingQuestion(a.name) : null;
+    const shown = asked || report;
+    const when = shown?.created || a.seen;
+    const sub = el('span', 'sub',
+      asked
+        ? 'Question #' + asked.id + (asked.project ? ' · ' + formatProjectName(asked.project) : '') + ' · ' + dashboardAge(asked.created)
+        : (report ? formatProjectName(report.project) + ' · ' : '') + dashboardAge(when),
+      asked
+        ? 'Unanswered question #' + asked.id + ': ' + dashboardTime(asked.created)
+        : 'Last message: ' + dashboardTime(report?.created) + '. Last heartbeat: ' + dashboardTime(a.seen));
+    card.append(head, sub, el('span', 'msg', shown ? shown.text : 'No message loaded'));
+    if (asked && report && report.id !== asked.id) {
+      card.append(el('span', 'sub', 'Latest ' + dashboardAge(report.created), 'Latest post: ' + dashboardTime(report.created) + '. ' + report.text));
+    }
+    // A card is a button and only opens the message; a Waiting card also gets the way to answer the question the clock names.
     if (asked) {
-      // How long the oldest unanswered message has waited; red from 30 minutes.
-      const since = Math.min(...waitingOnViewer.filter(r => r.agent === a.name).map(r => r.created));
-      const late = Date.now() / 1000 - since >= 1800;
-      head.append(el('span', 'wait-age' + (late ? ' late' : ''), 'Asked ' + dashboardAge(since), 'Oldest message to you without an answer: ' + dashboardTime(since)));
+      // Red from 30 minutes. The clock and the text are this same question, not a newer post.
+      const late = Date.now() / 1000 - asked.created >= 1800;
+      head.append(el('span', 'wait-age' + (late ? ' late' : ''), 'Asked ' + dashboardAge(asked.created),
+        'Question #' + asked.id + ' at ' + dashboardTime(asked.created)));
+      if (asked.reason) head.append(el('span', 'status-chip', asked.reason, 'Why this is waiting on you'));
+      const openQ = el('button', 'wait-reply', 'Question #' + asked.id, 'Open question #' + asked.id + ' in the chat');
+      openQ.type = 'button';
+      openQ.dataset.key = 'aq:' + asked.id;
+      openQ.onclick = () => jumpToMessage(asked.id);
+      const mine = waitingOnViewer.filter(r => r.agent === a.name);
       const wrap = el('div', 'card-wrap');
-      wrap.append(card, replyButton(asked, 'ar:'));
+      wrap.append(card, openQ, replyButton(asked, 'ar:'), notForMeButton('an:' + a.name, () => notForMe(mine.map(item => item.id)), 'wait-reply'));
       agentBox.append(wrap);
     } else agentBox.append(card);
   }
@@ -2013,6 +2053,7 @@ async function loadWork() {
     if (request !== workRequest || !Array.isArray(data.work) || !Array.isArray(data.needs)) return;
     workItems = data.work;
     workNeeds = data.needs;
+    applyServerNeeds(data.needs);
     workStates = data.states;
     if (!workReady) {
       workReady = true;
@@ -2022,6 +2063,7 @@ async function loadWork() {
       showView(workView, false);
     }
     renderWork();
+    renderDashboard();
     if (workThread) applyMessageFilters();
   } catch (err) {
     if (workReady) $('error').textContent = err.message;
@@ -2094,8 +2136,34 @@ function askCard(project, ref, ask, who, seconds, extra) {
   top.append(el('span', 'row-badge', name, name), el('span', 'card-ref', ref), el('span', 'status-chip', 'Open', 'Not answered yet'));
   const meta = el('div', 'ask-meta');
   meta.append(el('b', '', who), el('span', '', dashboardAge(seconds) + ' · ' + clockTime(seconds), dashboardTime(seconds)));
+  if (extra) meta.append(el('span', 'status-chip', extra, 'Why this is waiting on you'));
   card.append(top, el('strong', 'ask', ask));
   return {card, meta};
+}
+
+function notForMeButton(key, onClick, className, title) {
+  const button = el('button', className || '', 'Not for me', title || 'Clear this for you. The message stays in chat.');
+  button.type = 'button';
+  button.dataset.key = key;
+  button.onclick = async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      await onClick();
+      $('error').textContent = '';
+    } catch (err) {
+      $('error').textContent = err.message;
+      button.disabled = false;
+    }
+  };
+  return button;
+}
+
+async function notForMe(ids) {
+  for (const id of [].concat(ids)) {
+    await postJSON('/api/work', {agent: viewerAgent(), dismiss: id});
+  }
+  await loadWork();
 }
 
 function decisionCard(item) {
@@ -2111,6 +2179,10 @@ function decisionCard(item) {
   review.dataset.key = 'd:review:' + item.id;
   review.onclick = () => openThread(item.id);
   meta.append(review);
+  meta.append(notForMeButton('d:skip:' + item.id, async () => {
+    await postJSON('/api/work', {agent: viewerAgent(), id: item.id, state: item.owner ? 'working' : 'open'});
+    await loadWork();
+  }, '', 'This is no longer waiting on you. The assignment stays.'));
   card.append(meta);
   return card;
 }
@@ -2121,7 +2193,7 @@ function needRow(need) {
   const line = nl < 0 ? full : full.slice(0, nl);
   const space = line.length > 160 ? full.lastIndexOf(' ', 160) : -1;
   const cut = line.length > 160 ? (space > 60 ? space : 160) : line.length;
-  const {card: entry, meta: head} = askCard(need.project, '#' + need.id, full.slice(0, cut) + (cut < line.length ? '\u2026' : ''), need.agent, need.created);
+  const {card: entry, meta: head} = askCard(need.project, '#' + need.id, full.slice(0, cut) + (cut < line.length ? '\u2026' : ''), need.agent, need.created, need.reason);
   const show = el('button', 'grow', 'Open in chat');
   show.type = 'button';
   show.dataset.key = 'o:' + need.id;
@@ -2142,9 +2214,6 @@ function needRow(need) {
   input.value = needDrafts.get(need.id) || '';
   input.oninput = () => needDrafts.set(need.id, input.value);
   const send = el('button', '', 'Reply');
-  const dismiss = el('button', '', 'Dismiss', 'Clear this without replying. The message stays in chat.');
-  dismiss.type = 'button';
-  dismiss.dataset.key = 'd:' + need.id;
   form.onsubmit = async event => {
     event.preventDefault();
     const value = input.value.trim();
@@ -2161,15 +2230,10 @@ function needRow(need) {
       send.disabled = false;
     }
   };
-  dismiss.onclick = async () => {
-    try {
-      await postJSON('/api/work', {agent: viewerAgent(), dismiss: need.id});
-      await loadWork();
-    } catch (err) {
-      $('error').textContent = err.message;
-    }
-  };
-  form.append(input, send, dismiss);
+  form.append(input, send, notForMeButton('d:' + need.id, async () => {
+    await postJSON('/api/work', {agent: viewerAgent(), dismiss: need.id});
+    await loadWork();
+  }));
   entry.append(head);
   if (rest) entry.append(text);
   entry.append(form);

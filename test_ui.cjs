@@ -212,23 +212,73 @@ test('checkPageCopy does not block reload on #identity or #room unless focused o
   assert.equal(reloaded, 1);
 });
 
-test('rememberVisibleReport clears waitingOnViewer only for addressed agent or #id', () => {
+test('waiting cards use the server needs list and Not for me clears one post', async () => {
+  assert.doesNotMatch(html, /function asksViewer\(/);
+  assert.doesNotMatch(html, /your \(call\|decision\|approval\|yes\|input\|choice\)/);
+  const posts = [];
   const ctx = vm.createContext({
     latestByAgent: new Map(),
     latestByPair: new Map(),
     projectStats: new Map(),
-    waitingOnViewer: [],
-    viewerName: () => 'owner', OWNER: 'Owner',
+    waitingOnViewer: [{id: 1, agent: 'Codex'}],
+    viewerName: () => 'owner',
+    OWNER: 'Owner',
+    viewerAgent: () => 'Owner',
+    postJSON: async (path, body) => { posts.push({path, body}); return {}; },
+    loadWork: async () => {},
   });
-  vm.runInContext(block('function viewerNames(', '\n}'), ctx);
-  vm.runInContext(block('function sentToViewer(', '\n}'), ctx);
-  vm.runInContext(block('function asksViewer(', '\n}'), ctx);
+  vm.runInContext(block('function applyServerNeeds(', '\n}'), ctx);
+  vm.runInContext(block('function applyViewerReply(', '\n}'), ctx);
   vm.runInContext(block('function rememberVisibleReport(', '\n}'), ctx);
-  ctx.rememberVisibleReport({id: 90, agent: 'Codex', recipient: 'Owner', text: 'FYI: finished the build, nothing needed.'});
-  assert.strictEqual(ctx.waitingOnViewer.length, 0, 'a status update must not count as waiting on you');
-  ctx.rememberVisibleReport({id: 1, agent: 'Codex', recipient: 'Owner', text: 'Question 1?'});
-  ctx.rememberVisibleReport({id: 2, agent: 'PeerB', recipient: 'Owner', text: 'Question 2?'});
-  assert.equal(ctx.waitingOnViewer.length, 2);
-  ctx.rememberVisibleReport({id: 3, agent: 'Owner', recipient: 'Codex', text: 'Answer for Codex'});
-  assert.deepEqual(ctx.waitingOnViewer.map(r => r.agent), ['PeerB']);
+  vm.runInContext(block('async function notForMe(', '\n}'), ctx);
+  ctx.rememberVisibleReport({id: 90, agent: 'Codex', recipient: 'Owner', text: 'No merge and no restart without your yes'});
+  ctx.rememberVisibleReport({id: 91, agent: 'Codex', recipient: 'Owner', text: 'Codex, can you rerun the suite?'});
+  ctx.rememberVisibleReport({id: 92, agent: 'Codex', recipient: 'Owner', text: '#3254\nOwner, should I merge this?'});
+  assert.deepEqual(ctx.waitingOnViewer, [{id: 1, agent: 'Codex'}], 'a loaded post must not flag itself');
+  ctx.applyServerNeeds([
+    {id: 92, agent: 'Codex', recipient: '*', text: '#3254\nOwner, should I merge this?', reason: 'Question for you', created: 10, project: 'Demo'},
+    {id: 0, agent: 'Codex', text: 'skip'},
+  ]);
+  assert.equal(ctx.waitingOnViewer.length, 1);
+  assert.equal(ctx.waitingOnViewer[0].reason, 'Question for you');
+  assert.equal(ctx.waitingOnViewer[0].project, 'demo');
+  await ctx.notForMe(92);
+  assert.equal(JSON.stringify(posts), JSON.stringify([{path: '/api/work', body: {agent: 'Owner', dismiss: 92}}]));
+  const need = block('function needRow(', '\n}\n\nlet selectedGraph');
+  const decision = block('function decisionCard(', '\n}');
+  const dash = block('function renderDashboard(', '\n}\n\n// Fills the composer');
+  for (const source of [need, decision, dash]) assert.match(source, /notForMeButton\(/);
+  assert.match(html, /'Not for me'/);
+  assert.match(decision, /state: item\.owner \? 'working' : 'open'/);
+  assert.match(need, /need\.reason/);
+  assert.doesNotMatch(need, /'Dismiss'/);
+  assert.match(dash, /waitingQuestion\(a\.name\)/);
+  assert.match(dash, /Question #' \+ asked\.id/);
+});
+
+test('the Asked clock and the card name the same question, and a reply clears it', () => {
+  const ctx = vm.createContext({
+    waitingOnViewer: [
+      {id: 11, agent: 'Codex', text: 'Which folder should this use?', created: 1796830280, reason: 'Question for you'},
+      {id: 8, agent: 'PeerA', text: 'PeerA, pick a color?', created: 1796830000, reason: 'Question for you'},
+    ],
+    viewerName: () => 'owner',
+  });
+  vm.runInContext(block('function waitingQuestion(', '\n}'), ctx);
+  vm.runInContext(block('function applyViewerReply(', '\n}'), ctx);
+  const asked = ctx.waitingQuestion('Codex');
+  assert.equal(asked.id, 11);
+  assert.equal(asked.created, 1796830280);
+  assert.equal(asked.text, 'Which folder should this use?');
+  ctx.applyViewerReply({agent: 'Codex', recipient: 'Owner', text: 'Posted the files. Nothing to decide.', created: 1796832511});
+  assert.equal(ctx.waitingQuestion('Codex').id, 11, 'a newer post from the agent must not clear the question');
+  ctx.applyViewerReply({agent: 'Owner', recipient: '*', text: 'See #3526 for the screenshots'});
+  assert.equal(ctx.waitingQuestion('Codex').id, 11, 'a different number is not an answer to this question');
+  ctx.applyViewerReply({agent: 'Owner', recipient: 'Codex', text: 'Re #11: use that folder'});
+  assert.equal(ctx.waitingQuestion('Codex'), null);
+  assert.equal(ctx.waitingQuestion('PeerA').id, 8);
+  ctx.waitingOnViewer.push({id: 12, agent: 'Codex', text: 'Owner, one more choice?', created: 1796832600, reason: 'Decision'});
+  ctx.applyViewerReply({agent: 'Owner', recipient: 'Codex', text: 'Go ahead.'});
+  assert.equal(ctx.waitingQuestion('Codex'), null);
+  assert.equal(ctx.waitingQuestion('PeerA').id, 8);
 });
