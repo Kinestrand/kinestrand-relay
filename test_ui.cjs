@@ -258,6 +258,7 @@ test('waiting cards use the server needs list and Not for me clears one post', a
 
 test('the Asked clock and the card name the same question, and a reply clears it', () => {
   const ctx = vm.createContext({
+    projectFilter: '',
     waitingOnViewer: [
       {id: 11, agent: 'Codex', text: 'Which folder should this use?', created: 1796830280, reason: 'Question for you'},
       {id: 8, agent: 'PeerA', text: 'PeerA, pick a color?', created: 1796830000, reason: 'Question for you'},
@@ -266,6 +267,10 @@ test('the Asked clock and the card name the same question, and a reply clears it
   });
   vm.runInContext(block('function waitingQuestion(', '\n}'), ctx);
   vm.runInContext(block('function applyViewerReply(', '\n}'), ctx);
+  ctx.waitingOnViewer.unshift({id: 14, agent: 'Codex', created: 1796832500, text: 'New question?'});
+  assert.equal(ctx.waitingQuestion('Codex').id, 14);
+  ctx.applyViewerReply({agent: 'Owner', recipient: 'Codex', text: 'Blue.'});
+  ctx.applyViewerReply({agent: 'Owner', recipient: 'Codex', text: 'Re #14: blue.'});
   const asked = ctx.waitingQuestion('Codex');
   assert.equal(asked.id, 11);
   assert.equal(asked.created, 1796830280);

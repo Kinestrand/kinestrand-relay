@@ -698,8 +698,8 @@ function applyServerNeeds(needs) {
 function waitingQuestion(agentName) {
   let asked = null;
   for (const item of waitingOnViewer) {
-    if (item.agent !== agentName) continue;
-    if (!asked || item.created < asked.created) asked = item;
+    if (item.agent !== agentName || (projectFilter && item.project !== projectFilter)) continue;
+    if (!asked || item.id > asked.id) asked = item;
   }
   return asked;
 }
@@ -707,18 +707,22 @@ function waitingQuestion(agentName) {
 function applyViewerReply(message) {
   if (String(message.agent || '').toLowerCase() !== viewerName()) return;
   const text = String(message.text || '');
-  const named = [...text.matchAll(/#(\d{1,9})(?!\d)/g)].map(match => Number(match[1]))
-    .filter(id => waitingOnViewer.some(item => item.id === id));
+  const named = [...text.matchAll(/#(\d{1,9})(?!\d)/g)].map(match => Number(match[1]));
   if (named.length) {
     const drop = new Set(named);
     waitingOnViewer = waitingOnViewer.filter(item => !drop.has(item.id));
     return;
   }
   const toList = String(message.recipient || '*').split(',').map(name => name.trim().toLowerCase()).filter(name => name && name !== '*');
+  const answered = new Set();
   waitingOnViewer = waitingOnViewer.filter(item => {
+    if (message.id && item.id >= message.id) return true;
+    if ((message.project || 'shared').toLowerCase() !== (item.project || 'shared').toLowerCase()) return true;
     const from = item.agent.toLowerCase();
     const mentioned = new RegExp('(^|[^A-Za-z0-9_.-])@' + from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_-])', 'i').test(text);
-    return !(toList.includes(from) || mentioned);
+    if (answered.has(from) || !(toList.includes(from) || mentioned)) return true;
+    answered.add(from);
+    return false;
   });
 }
 
@@ -742,7 +746,7 @@ function rememberVisibleReport(message) {
 function agentState(agent) {
   const latest = latestByAgent.get(agent.name);
   if (latest && /\bBLOCK(ED)?\b/.test(latest.text.slice(0, 60))) return 'stuck';
-  if (waitingOnViewer.some(report => report.agent === agent.name)) return 'waiting';
+  if (waitingQuestion(agent.name)) return 'waiting';
   if (agent.online === true && latest && Date.now() / 1000 - latest.created < 900) return 'working';
   return agent.online === true ? 'idle' : 'silent';
 }
@@ -827,6 +831,7 @@ function renderDashboard() {
   $('waitTitle').textContent = 'Waiting on ' + viewerLabel();
   const waitingByAgent = new Map();
   for (const report of waitingOnViewer) {
+    if (projectFilter && report.project !== projectFilter) continue;
     waitingByAgent.set(report.agent, {report, count: (waitingByAgent.get(report.agent)?.count || 0) + 1});
   }
   $('waitCount').textContent = String(waitingByAgent.size);
@@ -847,10 +852,10 @@ function renderDashboard() {
     waitList.append(row);
     // The row only opens the message; these act on the same question the clock names.
     const reply = replyButton(asked, 'wr:');
-    const clear = notForMeButton('wn:' + report.agent, () => notForMe(waitingOnViewer.filter(item => item.agent === report.agent).map(item => item.id)), 'wait-reply');
+    const clear = notForMeButton('wn:' + report.agent, () => notForMe([asked.id]), 'wait-reply');
     waitList.append(reply, clear);
   }
-  if (!waitingOnViewer.length) waitList.append(el('div', 'empty', 'Nothing since your last message'));
+  if (!waitingByAgent.size) waitList.append(el('div', 'empty', 'Nothing since your last message'));
 
   const projects = new Map(projectsList.map(p => [p.slug, p]));
   for (const slug of projectStats.keys()) {
@@ -931,9 +936,8 @@ function renderDashboard() {
       openQ.type = 'button';
       openQ.dataset.key = 'aq:' + asked.id;
       openQ.onclick = () => jumpToMessage(asked.id);
-      const mine = waitingOnViewer.filter(r => r.agent === a.name);
       const wrap = el('div', 'card-wrap');
-      wrap.append(card, openQ, replyButton(asked, 'ar:'), notForMeButton('an:' + a.name, () => notForMe(mine.map(item => item.id)), 'wait-reply'));
+      wrap.append(card, openQ, replyButton(asked, 'ar:'), notForMeButton('an:' + a.name, () => notForMe([asked.id]), 'wait-reply'));
       agentBox.append(wrap);
     } else agentBox.append(card);
   }

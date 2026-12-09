@@ -1058,6 +1058,19 @@ class ChatTest(unittest.TestCase):
     def _reasons(self, room, viewer='Owner'):
         return {row['id']: row['reason'] for row in self.call(f'/api/work?room={room}&agent={viewer}')['needs']}
 
+    def test_reply_clears_only_the_displayed_question(self):
+        room = 'question-age'
+        self._post(room, 'No restart without your yes', 'Owner')
+        old = self._post(room, 'Which day?', 'Owner', 'decision')
+        new = self._post(room, 'Which color?', 'Owner', 'decision')
+        self.assertEqual(list(self._reasons(room)), [new['id'], old['id']])
+        self._post(room, 'Blue', 'Codex', agent='Owner')
+        self.assertEqual(list(self._reasons(room)), [old['id']])
+        self._post(room, f"Re #{new['id']}: still blue", 'Codex', agent='Owner')
+        self.assertEqual(list(self._reasons(room)), [old['id']])
+        self._post(room, f"Re #{old['id']}: Monday", 'Codex', agent='Owner')
+        self.assertFalse(self._reasons(room))
+
     def test_kind_fyi_is_never_waiting_and_decision_or_approval_is(self):
         room = 'kind-posts'
         plain = self._post(room, 'Hello from the board.')

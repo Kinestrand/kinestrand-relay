@@ -1027,14 +1027,21 @@ def viewer_need_rows(db, room, viewer):
         text, sender = row['text'] or '', row['agent'] or ''
         to = [p.strip().lower() for p in (row['recipient'] or '*').split(',')]
         if sender.lower() == viewer.lower():
-            # Naming message numbers answers only those; otherwise writing to an agent answers all of theirs.
-            named = {int(n) for n in re.findall(r'#(\d{1,9})(?!\d)', text)} & pending.keys()
-            for ident, item in list(pending.items()):
-                name = item['agent']
-                if ident in named or not named and (
-                        name.lower() in to
-                        or re.search(rf'(?<![A-Za-z0-9_.-])@{re.escape(name)}(?![A-Za-z0-9_-])', text, re.I)):
+            named = {int(n) for n in re.findall(r'#(\d{1,9})(?!\d)', text)}
+            if named:
+                for ident in named:
+                    pending.pop(ident, None)
+                continue
+            # An unnumbered reply answers the newest open question per addressed agent in this project.
+            answered = set()
+            for ident in reversed(list(pending)):
+                item = pending[ident]
+                name = item['agent'].lower()
+                if ident in done or name in answered or item['project'] != row['project']:
+                    continue
+                if name in to or re.search(rf'(?<![A-Za-z0-9_.-])@{re.escape(name)}(?![A-Za-z0-9_-])', text, re.I):
                     del pending[ident]
+                    answered.add(name)
             continue
         reason = needs_viewer(row, viewer)
         if reason:
