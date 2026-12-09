@@ -287,3 +287,25 @@ test('the Asked clock and the card name the same question, and a reply clears it
   assert.equal(ctx.waitingQuestion('Codex'), null);
   assert.equal(ctx.waitingQuestion('PeerA').id, 8);
 });
+
+test('project options show every saved folder and copy only the chosen path', async () => {
+  const copied = [];
+  const context = vm.createContext({
+    el: (tag, className, textContent) => ({
+      tag, className, textContent, children: [],
+      append(...nodes) { this.children.push(...nodes); },
+      setAttribute(key, value) { this[key] = value; },
+    }),
+    navigator: {clipboard: {writeText: async path => copied.push(path)}},
+  });
+  vm.runInContext(block('function projectLocations(', '\n}'), context);
+  assert.equal(context.projectLocations(' ; ').textContent, 'No folder saved');
+  const list = context.projectLocations(' C:/Art Files ; /work/second ;');
+  assert.equal(list.children.length, 4);
+  assert.equal(list.children[0].textContent, 'C:/Art Files');
+  assert.equal(list.children[2].textContent, '/work/second');
+  await list.children[3].onclick();
+  assert.deepEqual(copied, ['/work/second']);
+  assert.equal(list.children[3].textContent, 'Copied');
+  assert.match(html, /box\.append\(projectLocations\(p\.paths\)\)/);
+});

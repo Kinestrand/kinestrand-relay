@@ -317,6 +317,10 @@ dialog::backdrop{background:var(--backdrop)}
 .pname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .pmenu-btn{padding:0 6px;background:none;border:0;color:var(--dim)}
 .pmenu{display:flex;flex-wrap:wrap;gap:4px;padding:5px;margin:2px 0 4px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r)}
+.project-location{flex:1 0 100%;min-width:0;display:grid;gap:4px;font-size:12px;overflow-wrap:anywhere}
+.project-location span{user-select:text;cursor:text}
+.project-location button{justify-self:start}
+.pmenu select{max-width:100%}
 .pmenu button{font-size:11px;padding:2px 7px}
 .pmenu input[type=color]{padding:0;width:30px;height:22px;border:1px solid var(--line)}
 .agent .arm{margin-left:auto;display:none;gap:2px}
@@ -1176,8 +1180,32 @@ function moveProject(from, to, mode) {
   prefs.order = order;
   savePrefs();
 }
+function projectLocations(paths) {
+  const list = el('div', 'project-location');
+  const folders = (paths || '').split(';').map(path => path.trim()).filter(Boolean);
+  if (!folders.length) list.textContent = 'No folder saved';
+  for (const path of folders) {
+    const label = el('span', '', path);
+    const copy = el('button', '', 'Copy path');
+    copy.type = 'button';
+    copy.setAttribute('aria-label', 'Copy path ' + path);
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(path);
+        copy.textContent = 'Copied';
+      } catch {
+        window.getSelection().selectAllChildren(label);
+        copy.textContent = 'Copy selected text manually';
+      }
+    };
+    list.append(label, copy);
+  }
+  return list;
+}
+
 function projectMenu(p) {
   const box = document.createElement('div'); box.className = 'pmenu';
+  box.append(projectLocations(p.paths));
   const btn = (label, fn, title) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (title) b.title = title; b.onclick = e => { e.stopPropagation(); if (label !== 'Icon') openMenu = ''; fn(); renderProjectTree(); }; return b; };
   const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/gif,image/webp'; file.hidden = true;
   file.onchange = () => {
