@@ -81,6 +81,25 @@ class ChatTest(unittest.TestCase):
         ) as response:
             return json.load(response)
 
+    def test_rename_project_survives_registry_reload(self):
+        room = 'rename-test'
+        slug = 'demo-suite'
+        active = self.call('/api/room/project', {'room': room, 'project': slug})['active']
+        try:
+            self.call('/api/projects/rename', {'slug': slug, 'name': '  New title  '})
+            os.utime(self.reg_file, (time.time() + 5, time.time() + 5))
+            data = self.call('/api/projects?room=' + room)
+            self.assertEqual(data['active']['name'], 'New title')
+            project = next(p for p in data['projects'] if p['slug'] == slug)
+            self.assertEqual(project['name'], 'New title')
+            self.assertEqual(project['paths'], active['paths'])
+            for invalid in ({'slug': slug, 'name': ' '}, {'slug': 'never-created', 'name': 'Unknown'}):
+                with self.assertRaises(HTTPError) as error:
+                    self.call('/api/projects/rename', invalid)
+                self.assertEqual(error.exception.code, 400)
+        finally:
+            self.call('/api/projects/rename', {'slug': slug, 'name': active['name']})
+
     def test_explicit_project_knowledge(self):
         room = 'note-room'
         self.call('/api/projects', {'slug': 'notes-test', 'name': 'Notes Test'})
@@ -309,6 +328,25 @@ class ChatTest(unittest.TestCase):
                 self.assertTrue(server.telegram_status()['connected'])
                 self.assertEqual(server.load_config()['telegram_chat_id'], '7')
                 self.assertFalse(server.telegram_disconnect()['connected'])
+
+    def test_telegram_pairing_code_comes_back_after_a_hub_restart(self):
+        import server
+        from unittest.mock import patch
+
+        token = '123456:' + 'A' * 35
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, 'ROOT', Path(directory)), \
+                patch.object(server, 'registry_path', return_value=self.reg_file):
+            server.init_db()
+            cfg = Path(directory) / 'cfg.json'
+            with patch.dict(os.environ, {'KINESTRAND_RELAY_CONFIG': str(cfg)}), \
+                    patch.object(server, 'telegram_api', return_value={'username': 'demo_bot'}):
+                server.telegram_connect(token)
+                server._pairing.clear()  # what a restart does: token saved, code gone
+                status = server.telegram_status()
+                self.assertTrue(status['waiting'] and status['pairing_code'])
+                server.telegram_pair({'message': {'chat': {'id': 7, 'type': 'private'}, 'text': status['pairing_code']}}, token)
+                self.assertTrue(server.telegram_status()['connected'])
+                server.telegram_disconnect()
 
     def test_merging_projects_moves_everything_and_keeps_old_slug_working(self):
         import server
@@ -882,8 +920,9 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(image['type'], 'image/png')
         self.assertEqual(image['size'], len(self.image_bytes()))
         self.assertEqual(Path(image['local_path']).read_bytes(), self.image_bytes())
-        # resolve() folds /var to /private/var on macOS and short names on Windows.
-        self.assertTrue(Path(image['local_path']).resolve().is_relative_to((self.root / 'uploads').resolve()))
+        # A temp directory can be reached by two paths. Compare the resolved ones.
+        stored = Path(image['local_path']).resolve()
+        self.assertTrue(stored.is_relative_to((self.root / 'uploads').resolve()))
         with urlopen(self.url + image['url']) as response:
             self.assertEqual(response.headers['Content-Type'], 'image/png')
             self.assertEqual(response.headers['X-Content-Type-Options'], 'nosniff')

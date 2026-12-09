@@ -123,7 +123,16 @@ def telegram_api(token, method, **params):
         return json.load(r).get('result')
 
 
+def ensure_pairing():
+    """A saved token with no linked chat needs a code to pair with. The code lives in memory, so a hub restart
+    mid-pairing used to lose it and leave Telegram stuck: make a fresh one whenever it is missing."""
+    cfg = load_config()
+    if cfg.get('telegram_bot_token') and not telegram_settings() and not _pairing:
+        _pairing['code'] = f'{secrets.randbelow(10**6):06d}'
+
+
 def telegram_status():
+    ensure_pairing()
     cfg = load_config()
     return {'connected': telegram_settings() is not None, 'bot': cfg.get('telegram_bot_name', ''),
             'pairing_code': _pairing.get('code', ''), 'waiting': bool(_pairing and cfg.get('telegram_bot_token'))}
@@ -219,6 +228,7 @@ def telegram_poll_loop():
             continue
         if token != last_token:  # update ids are per bot
             offset, last_token = 0, token
+        ensure_pairing()
         try:
             updates = telegram_api(token, 'getUpdates', timeout=25, offset=offset) or []
             with connect() as db:  # list the bot among the agents; this poll is its heartbeat
@@ -349,6 +359,8 @@ def init_db():
             db.execute('ALTER TABLE messages ADD COLUMN kind TEXT')
             # Rows already in the inbox were flagged by the old question-mark rule. Clear the ones the new rule rejects.
             reevaluate_viewer_needs(db, OWNER_LABEL)
+        if 'name_pinned' not in {r['name'] for r in db.execute('PRAGMA table_info(projects)')}:
+            db.execute('ALTER TABLE projects ADD COLUMN name_pinned INTEGER NOT NULL DEFAULT 0')
         sync_registry_projects(db, force=True)
 
 
@@ -523,7 +535,9 @@ def sync_registry_projects(db, force=False):
             db.execute(
                 """
                 INSERT INTO projects(slug, name, paths, updated) VALUES(?, ?, ?, ?)
-                ON CONFLICT(slug) DO UPDATE SET name=excluded.name, paths=excluded.paths, updated=excluded.updated
+                ON CONFLICT(slug) DO UPDATE SET
+                    name=CASE WHEN projects.name_pinned THEN projects.name ELSE excluded.name END,
+                    paths=excluded.paths, updated=excluded.updated
                 """,
                 (slug, name, paths, now),
             )
@@ -1164,6 +1178,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed():
             return self.reply({'error': 'Local requests only'}, 403, close=True)
+        if cloud_dispatch(self, 'GET'):
+            return
         url = urlparse(self.path)
         q = parse_qs(url.query)
         if url.path not in ('/', '/favicon.svg', '/favicon.png', '/favicon.ico') and not self.authorized(q if url.path in ('/events',) or url.path.startswith('/uploads/') else None):
@@ -1367,13 +1383,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.reply({'error': 'Local requests only'}, 403, close=True)
+        if cloud_dispatch(self, 'POST'):
+            return
         if not self.authorized():
             return self.reply({'error': 'Unauthorized'}, 401, close=True)
         path = urlparse(self.path).path
         valid_paths = {
             '/api/uploads', '/api/knowledge', '/api/work',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
-            '/api/projects/merge',
+            '/api/projects/merge', '/api/projects/rename',
         }
         if path not in valid_paths:
             return self.reply({'error': 'Not found'}, 404)
@@ -1397,6 +1415,20 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == '/api/knowledge':
                 return self.reply(publish_note(data), 201)
+
+            if path == '/api/projects/rename':
+                slug, name = data.get('slug'), data.get('name')
+                if not isinstance(slug, str) or not slug.strip():
+                    raise ValueError('Project slug required')
+                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
+                    raise ValueError('Project name required (1-120 characters)')
+                with connect() as db:
+                    result = db.execute('UPDATE projects SET name=?, name_pinned=1, updated=? WHERE slug=? COLLATE NOCASE',
+                                        (name.strip(), time.time(), slug.strip()))
+                    if not result.rowcount:
+                        raise ValueError('Unknown project')
+                bump_state()
+                return self.reply({'slug': slug.strip().lower(), 'name': name.strip()})
 
             if path == '/api/projects/merge':
                 if not isinstance(data.get('source'), str) or not isinstance(data.get('target'), str):
@@ -1531,10 +1563,39 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'error': 'Request timed out'}, 408, close=True)
 
 
+def cloud_mode():
+    """Relay Cloud is off unless this variable is exactly 1. Self-hosted Relay never imports it."""
+    return os.environ.get('KINESTRAND_RELAY_CLOUD', '').strip() == '1'
+
+
+def cloud_dispatch(handler, method):
+    """Serve billing routes when Cloud is on. Returns before any cloud import when it is off."""
+    if not cloud_mode():
+        return False
+    from cloud.routes import dispatch
+    return dispatch(handler, method)
+
+
+def guard_cloud_stripe_key():
+    """Refuse a non-test Stripe key before the hub listens. No key is fine."""
+    if not cloud_mode():
+        return
+    from cloud.stripe_client import StripeKeyError, assert_test_key, configured_secret_key
+    key = configured_secret_key()
+    if not key:
+        return
+    try:
+        assert_test_key(key)
+    except StripeKeyError as exc:
+        print(str(exc), flush=True)
+        raise SystemExit(1) from None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
+    guard_cloud_stripe_key()
     init_db()
     threading.Thread(target=telegram_poll_loop, daemon=True).start()
     server = FastThreadingHTTPServer(('127.0.0.1', args.port), Handler)

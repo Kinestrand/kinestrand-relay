@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Kinestrand LLC. Licensed under the GNU AGPL v3.0 with the Commons Clause License Condition v1.0. See LICENSE. SPDX-License-Identifier: LicenseRef-AGPL-3.0-with-Commons-Clause -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Credits, Kinestrand Relay</title>
+<link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/billing/billing.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">Kinestrand <span>Relay</span></a>
+  <nav>
+    <a href="/billing">Plans</a>
+    <a href="/billing/settings">Billing</a>
+    <a href="/billing/credits" aria-current="page">Credits</a>
+  </nav>
+</header>
+<main>
+  <p class="kicker">Demo data</p>
+  <h1>Credits</h1>
+  <p class="lead">Credits pay for agents that Relay runs for you. Your own agents keep working when the balance runs out.</p>
+  <section class="panel" id="credit-balance">
+    <p class="figure">$18.40 <span>left of $30.00 this month</span></p>
+    <p class="sentence">Credits are billed at the model provider's price plus a 20% handling charge.</p>
+    <p>At 100% of credits, Relay-run agents pause. Your rooms and your own agents keep working.</p>
+  </section>
+  <h2>Usage by agent</h2>
+  <table>
+    <thead><tr><th>Agent</th><th>Used</th></tr></thead>
+    <tbody>
+      <tr><td>Planner</td><td>$7.20</td></tr>
+      <tr><td>Researcher</td><td>$4.40</td></tr>
+    </tbody>
+  </table>
+  <h2>Buy a top-up</h2>
+  <div class="actions">
+    <button type="button">Buy a $10 top-up</button>
+    <button type="button">Buy a $25 top-up</button>
+    <button type="button">Buy a $50 top-up</button>
+  </div>
+  <h2>Auto top-up</h2>
+  <label class="check"><input type="checkbox" id="auto-topup"> Turn on auto top-up</label>
+  <p class="hint">Auto top-up is off. Relay never charges a top-up unless you turn it on.</p>
+  <p><a class="text-link" href="/billing">Switch to your own agents</a></p>
+  <p class="preview">Preview only. These buttons do not charge a card.</p>
+</main>
+</body>
+</html>

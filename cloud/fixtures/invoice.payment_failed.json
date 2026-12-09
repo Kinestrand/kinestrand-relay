@@ -1,0 +1,18 @@
+{
+  "id": "evt_sample_payment_failed",
+  "object": "event",
+  "type": "invoice.payment_failed",
+  "livemode": false,
+  "created": 1796774400,
+  "data": {
+    "object": {
+      "id": "in_sample_failed",
+      "object": "invoice",
+      "livemode": false,
+      "customer": "cus_sample_001",
+      "subscription": "sub_sample_001",
+      "attempt_count": 1,
+      "amount_due": 1500
+    }
+  }
+}
