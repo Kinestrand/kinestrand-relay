@@ -11,9 +11,9 @@ Contributions, bug reports, and documentation improvements are welcome.
 ## Running Checks
 
 ```sh
-python -m unittest test_chat test_chat_hook
+python -m unittest test_chat test_chat_hook test_cloud_billing test_cloud_hosting test_offsite_backup
 node --test test_ui.cjs
-ruff check server.py mcp_server.py chat_hook.py test_chat.py test_chat_hook.py
+ruff check server.py mcp_server.py chat_hook.py test_chat.py test_chat_hook.py test_cloud_hosting.py test_offsite_backup.py tools/offsite_backup.py
 ```
 
 ## Guidelines

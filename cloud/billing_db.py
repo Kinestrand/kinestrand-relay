@@ -88,6 +88,12 @@ def billing_db_path():
     override = os.environ.get('KINESTRAND_RELAY_BILLING_DB', '').strip()
     if override:
         return override
+    data = os.environ.get('KINESTRAND_RELAY_DATA_DIR', '').strip()
+    if data:
+        path = Path(data)
+        if not path.is_absolute():
+            raise ValueError('KINESTRAND_RELAY_DATA_DIR must be an absolute path')
+        return str(path / 'cloud-billing.sqlite3')
     return str(Path(__file__).resolve().parent.parent / 'cloud-billing.sqlite3')
 
 

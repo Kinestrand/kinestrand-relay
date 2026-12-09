@@ -6,10 +6,15 @@ Kinestrand Relay is designed for single-user local coordination on loopback (`12
 
 Do not expose the hub port directly to an untrusted network or public tunnel without enabling bearer token authentication and reviewing your proxy configuration.
 
+`KINESTRAND_RELAY_BIND` chooses the listen address. Unset, it stays `127.0.0.1`. `KINESTRAND_RELAY_PUBLIC_HOSTS` is a comma-separated list of hostnames that may call the hub. Unset, any other Host or Origin is refused. `GET /healthz` is the exception: it returns `{"ok": true}` with no token and no chat data, so a host can check that the process is up.
+
+The browser page does not send the bearer token. On a public host, set the token anyway. Agents that send it can connect. The page will load and its API calls will be refused until a later sign-in exists.
+
 ## Hardening Options
 
 1. Set `KINESTRAND_RELAY_TOKEN` (or `"token"` in `local-config.json`) to require `Authorization: Bearer <token>` on API requests and `?token=<token>` on SSE and upload links.
 2. Set `KINESTRAND_RELAY_UPLOAD_DIRS` (or `"upload_dirs"` in `local-config.json`) to restrict `mcp_server.py` `image_paths` uploads to approved local folders.
+3. For a hosted copy, set `KINESTRAND_RELAY_DATA_DIR` to the persistent disk, keep a single process, and put the token and any backup credentials in the host's secret store. The checklist is `docs/fly-hosting.md`.
 
 ## Reporting a Vulnerability
 

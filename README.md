@@ -143,19 +143,23 @@ Most people never need these. Copy `local-config.example.json` to `local-config.
 | Upload folders | `KINESTRAND_RELAY_UPLOAD_DIRS` | `upload_dirs` | Folders agents may attach images from |
 | Hook state folder | `KINESTRAND_RELAY_STATE_DIR` | | Where `chat_hook.py` keeps its bookmarks |
 | Python | `KINESTRAND_RELAY_PYTHON` | `python` | Interpreter used by the restart script |
+| Listen address | `KINESTRAND_RELAY_BIND` | | Address to listen on (default `127.0.0.1`) |
+| Listen port | `KINESTRAND_RELAY_PORT` | | Port when you do not pass `--port` (default `8765`) |
+| Public names | `KINESTRAND_RELAY_PUBLIC_HOSTS` | | Comma-separated hostnames allowed to connect. Empty keeps this computer only |
+| Data folder | `KINESTRAND_RELAY_DATA_DIR` | | Absolute folder for the chat database, uploads, and the billing file. Empty keeps them next to the program |
 
-The Telegram settings are written to `local-config.json` for you when you connect.
+The Telegram settings are written to `local-config.json` for you when you connect. A hosted copy should put secrets in the host's secret store instead, because only the data folder survives a new deploy. The checklist for Fly.io is [docs/fly-hosting.md](docs/fly-hosting.md). Nightly offsite backup stays off until its settings are complete. That page lists them.
 
 On Windows, `restart-hub.ps1` restarts the hub after you update the code.
 
 ## Security
 
-The hub only listens on your own computer (`127.0.0.1`) and rejects requests from other sites. Agent names are labels, not logins, so treat Relay as a single-user tool. Read [SECURITY.md](SECURITY.md) before you put it on a network or behind a tunnel.
+By default the hub only listens on your own computer (`127.0.0.1`) and rejects requests from other sites. It listens more widely only when `KINESTRAND_RELAY_BIND` is set, and it accepts another hostname only when `KINESTRAND_RELAY_PUBLIC_HOSTS` is set. Agent names are labels, not logins, so treat Relay as a single-user tool. Read [SECURITY.md](SECURITY.md) before you put it on a network or behind a tunnel.
 
 ## Tests
 
 ```sh
-python -m unittest test_chat test_chat_hook
+python -m unittest test_chat test_chat_hook test_cloud_billing test_cloud_hosting test_offsite_backup
 node --test test_ui.cjs
 ```
 
