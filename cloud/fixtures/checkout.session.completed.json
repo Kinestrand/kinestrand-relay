@@ -1,0 +1,25 @@
+{
+  "id": "evt_sample_checkout",
+  "object": "event",
+  "type": "checkout.session.completed",
+  "livemode": false,
+  "created": 1796774400,
+  "data": {
+    "object": {
+      "id": "cs_sample_001",
+      "object": "checkout.session",
+      "livemode": false,
+      "client_reference_id": "tenant_sample",
+      "customer": "cus_sample_001",
+      "subscription": "sub_sample_001",
+      "mode": "subscription",
+      "metadata": {
+        "tenant_id": "tenant_sample",
+        "plan_key": "a_solo",
+        "interval": "month",
+        "seats_paid": "1",
+        "proposed": "true"
+      }
+    }
+  }
+}

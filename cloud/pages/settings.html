@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Kinestrand LLC. Licensed under the GNU AGPL v3.0 with the Commons Clause License Condition v1.0. See LICENSE. SPDX-License-Identifier: LicenseRef-AGPL-3.0-with-Commons-Clause -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Billing, Kinestrand Relay</title>
+<link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/billing/billing.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">Kinestrand <span>Relay</span></a>
+  <nav>
+    <a href="/billing">Plans</a>
+    <a href="/billing/settings" aria-current="page">Billing</a>
+    <a href="/billing/credits">Credits</a>
+  </nav>
+</header>
+<main>
+  <p class="kicker">Demo data</p>
+  <h1>Billing</h1>
+  <p class="lead">This is a sample account so you can see the screen. It is not a live subscription.</p>
+  <section class="panel" id="billing-summary">
+    <dl>
+      <div><dt>Plan</dt><dd>Your own agents, Solo</dd></div>
+      <div><dt>Price</dt><dd>$15 a month, proposed</dd></div>
+      <div><dt>Status</dt><dd>Trial</dd></div>
+      <div><dt>Trial</dt><dd>4 days left</dd></div>
+      <div><dt>Seats</dt><dd>1 of 1</dd></div>
+    </dl>
+    <button type="button" id="manage-billing">Manage billing</button>
+    <p class="hint">Manage billing will open the customer portal in a later phase. This preview does not.</p>
+  </section>
+  <h2>Banner previews</h2>
+  <p class="lead">These are examples of the messages a real account would show.</p>
+  <p class="banner" id="banner-trial">Trial ends on December 16, 2026.</p>
+  <p class="banner bad" id="banner-payment">Payment failed. Fix payment by December 23, 2026 to keep full access.</p>
+  <p><button type="button" id="fix-payment">Fix payment</button></p>
+  <p class="banner quiet" id="banner-readonly">Rooms are read-only until January 22, 2027. You can read and export. Agents cannot post.</p>
+  <p class="preview">Preview only. This page does not collect a card.</p>
+</main>
+</body>
+</html>

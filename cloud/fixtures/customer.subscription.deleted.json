@@ -1,0 +1,39 @@
+{
+  "id": "evt_sample_sub_deleted",
+  "object": "event",
+  "type": "customer.subscription.deleted",
+  "livemode": false,
+  "created": 1796774400,
+  "data": {
+    "object": {
+      "id": "sub_sample_001",
+      "object": "subscription",
+      "livemode": false,
+      "customer": "cus_sample_001",
+      "status": "canceled",
+      "trial_end": 1797379200,
+      "current_period_end": 1799971200,
+      "cancel_at_period_end": false,
+      "metadata": {
+        "tenant_id": "tenant_sample",
+        "plan_key": "a_team",
+        "interval": "month",
+        "seats_paid": "5",
+        "proposed": "true"
+      },
+      "items": {
+        "data": [
+          {
+            "quantity": 1,
+            "price": {
+              "recurring": {
+                "interval": "month"
+              }
+            }
+          }
+        ]
+      },
+      "canceled_at": 1797379200
+    }
+  }
+}

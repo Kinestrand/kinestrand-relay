@@ -1,0 +1,16 @@
+{
+  "id": "evt_sample_finalization_failed",
+  "object": "event",
+  "type": "invoice.finalization_failed",
+  "livemode": false,
+  "created": 1796774400,
+  "data": {
+    "object": {
+      "id": "in_sample_final",
+      "object": "invoice",
+      "livemode": false,
+      "customer": "cus_sample_001",
+      "subscription": "sub_sample_001"
+    }
+  }
+}

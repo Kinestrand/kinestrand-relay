@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Kinestrand LLC. Licensed under the GNU AGPL v3.0 with the Commons Clause License Condition v1.0. See LICENSE. SPDX-License-Identifier: LicenseRef-AGPL-3.0-with-Commons-Clause -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plans, Kinestrand Relay</title>
+<link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/billing/billing.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">Kinestrand <span>Relay</span></a>
+  <nav>
+    <a href="/billing" aria-current="page">Plans</a>
+    <a href="/billing/settings">Billing</a>
+    <a href="/billing/credits">Credits</a>
+  </nav>
+</header>
+<main>
+  <p class="kicker">Proposed prices</p>
+  <h1>Choose how to use Relay</h1>
+  <p class="lead">Same rooms either way. The choice is who pays for the agents.</p>
+  <div class="period" role="group" aria-label="Pay monthly or yearly">
+    <button type="button" id="period-month" aria-pressed="true">Monthly</button>
+    <button type="button" id="period-year" aria-pressed="false">Yearly <span class="tag">Save $save_percent%</span></button>
+  </div>
+  <div class="grid">
+$cards
+  </div>
+  <p class="preview" id="preview-note">Preview only. Prices are proposed. This page does not collect a card.</p>
+</main>
+<script>
+(function () {
+  var period = 'monthly';
+  function applyPeriod() {
+    document.querySelectorAll('[data-monthly]').forEach(function (el) {
+      var value = el.getAttribute('data-' + period);
+      if (value == null) return;
+      if (el.tagName === 'OPTION') el.textContent = value;
+      else el.textContent = value;
+    });
+  }
+  function syncCard(card) {
+    var sel = card.querySelector('select');
+    if (!sel) return;
+    card.querySelectorAll('[data-plan]').forEach(function (el) {
+      el.hidden = el.getAttribute('data-plan') !== sel.value;
+    });
+  }
+  document.getElementById('period-month').addEventListener('click', function () {
+    period = 'monthly';
+    this.setAttribute('aria-pressed', 'true');
+    document.getElementById('period-year').setAttribute('aria-pressed', 'false');
+    applyPeriod();
+  });
+  document.getElementById('period-year').addEventListener('click', function () {
+    period = 'yearly';
+    this.setAttribute('aria-pressed', 'true');
+    document.getElementById('period-month').setAttribute('aria-pressed', 'false');
+    applyPeriod();
+  });
+  document.querySelectorAll('.card').forEach(function (card) {
+    var sel = card.querySelector('select');
+    if (sel) sel.addEventListener('change', function () { syncCard(card); });
+    syncCard(card);
+  });
+})();
+</script>
+</body>
+</html>
