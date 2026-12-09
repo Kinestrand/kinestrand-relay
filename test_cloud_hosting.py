@@ -220,8 +220,11 @@ class DataDirTests(unittest.TestCase):
                 self.assertTrue(database.is_file())
                 self.assertFalse((hub.root / 'chat.sqlite3').exists())
                 self.assertTrue((Path(data.name) / 'uploads').is_dir())
-                with sqlite3.connect(database) as db:
+                db = sqlite3.connect(database)
+                try:
                     text = db.execute('SELECT text FROM messages').fetchone()[0]
+                finally:
+                    db.close()
                 self.assertEqual(text, 'stored on the volume')
             finally:
                 hub.stop()

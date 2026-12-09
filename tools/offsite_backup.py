@@ -102,6 +102,19 @@ def seconds_until(now, hour):
     return (target - now).total_seconds()
 
 
+def quick_check(path):
+    """True when SQLite reports the file is intact. The connection is closed before return.
+
+    On Windows a database file stays locked until its connection is closed, so a
+    later rename or delete would fail if this stayed open.
+    """
+    db = sqlite3.connect(path)
+    try:
+        return db.execute('PRAGMA quick_check').fetchall() == [('ok',)]
+    finally:
+        db.close()
+
+
 def snapshot_sqlite(source, dest):
     """Consistent copy via the SQLite backup API, then a quick check."""
     dest = Path(dest)
@@ -251,10 +264,8 @@ def restore_data(store, stamp, into, replace=False):
             dest = staging / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(body)
-            if rel.endswith('.sqlite3'):
-                with sqlite3.connect(dest) as db:
-                    if db.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
-                        raise RuntimeError('Database check failed')
+            if rel.endswith('.sqlite3') and not quick_check(dest):
+                raise RuntimeError('Database check failed')
         if replace and conflicts:
             previous = into / '.previous' / datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
             for rel in conflicts:

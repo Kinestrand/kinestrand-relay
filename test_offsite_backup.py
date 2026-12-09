@@ -51,9 +51,21 @@ class MemoryStore:
 
 def make_db(path, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path) as db:
+    db = sqlite3.connect(path)
+    try:
         db.execute('CREATE TABLE notes(body TEXT)')
         db.executemany('INSERT INTO notes VALUES (?)', [(row,) for row in rows])
+        db.commit()
+    finally:
+        db.close()
+
+
+def note_bodies(path):
+    db = sqlite3.connect(path)
+    try:
+        return [row[0] for row in db.execute('SELECT body FROM notes')]
+    finally:
+        db.close()
 
 
 class SnapshotTests(unittest.TestCase):
@@ -61,20 +73,20 @@ class SnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / 'chat.sqlite3'
             make_db(source, ['kept'])
-            with sqlite3.connect(source) as setup:
+            setup = sqlite3.connect(source)
+            try:
                 setup.execute('PRAGMA journal_mode=WAL')
+                setup.commit()
+            finally:
+                setup.close()
             live = sqlite3.connect(source)
             live.execute('BEGIN')
             live.execute('INSERT INTO notes VALUES (?)', ('hidden',))
             dest = Path(temp) / 'copy.sqlite3'
             try:
                 backup.snapshot_sqlite(source, dest)
-                with sqlite3.connect(dest) as copy:
-                    self.assertEqual(copy.execute('PRAGMA quick_check').fetchall(), [('ok',)])
-                    self.assertEqual(
-                        [row[0] for row in copy.execute('SELECT body FROM notes')],
-                        ['kept'],
-                    )
+                self.assertTrue(backup.quick_check(dest))
+                self.assertEqual(note_bodies(dest), ['kept'])
             finally:
                 live.close()
 
@@ -135,8 +147,7 @@ class PublishTests(unittest.TestCase):
             )
             restored = Path(temp) / 'restored'
             backup.restore_data(store, stamp, restored)
-            with sqlite3.connect(restored / 'chat.sqlite3') as db:
-                self.assertEqual(db.execute('SELECT body FROM notes').fetchone()[0], 'hello')
+            self.assertEqual(note_bodies(restored / 'chat.sqlite3'), ['hello'])
             self.assertEqual((restored / 'uploads' / 'pic.png').read_bytes(), b'\x89png')
 
     def test_restore_refuses_to_cover_a_live_folder_unless_asked(self):
@@ -149,15 +160,12 @@ class PublishTests(unittest.TestCase):
             make_db(live / 'chat.sqlite3', ['current'])
             with self.assertRaises(FileExistsError):
                 backup.restore_data(store, stamp, live)
-            with sqlite3.connect(live / 'chat.sqlite3') as db:
-                self.assertEqual(db.execute('SELECT body FROM notes').fetchone()[0], 'current')
+            self.assertEqual(note_bodies(live / 'chat.sqlite3'), ['current'])
             backup.restore_data(store, stamp, live, replace=True)
-            with sqlite3.connect(live / 'chat.sqlite3') as db:
-                self.assertEqual(db.execute('SELECT body FROM notes').fetchone()[0], 'new')
+            self.assertEqual(note_bodies(live / 'chat.sqlite3'), ['new'])
             previous = list((live / '.previous').rglob('chat.sqlite3'))
             self.assertEqual(len(previous), 1)
-            with sqlite3.connect(previous[0]) as db:
-                self.assertEqual(db.execute('SELECT body FROM notes').fetchone()[0], 'current')
+            self.assertEqual(note_bodies(previous[0]), ['current'])
 
     def test_restore_rejects_a_path_that_escapes_the_folder(self):
         store = MemoryStore()
