@@ -212,6 +212,144 @@ test('checkPageCopy does not block reload on #identity or #room unless focused o
   assert.equal(reloaded, 1);
 });
 
+test('project folder controls use plain words', () => {
+  assert.match(html, /No folder saved for this project\./);
+  assert.match(html, /Copy this folder path/);
+  assert.match(html, /Open this folder/);
+  assert.doesNotMatch(html, /File Explorer|\bFinder\b|—/);
+});
+
+test('projectFolders keeps a drive-letter path whole and splits several folders', () => {
+  const ui = vm.createContext({});
+  vm.runInContext(block(
+    'function projectFolders(paths) {',
+    "return projectFolders(project && typeof project.paths === 'string' ? project.paths : '');\n}",
+  ), ui);
+  const cases = [
+    ['', []],
+    ['   ', []],
+    ['C:\\Projects\\demo-suite', ['C:\\Projects\\demo-suite']],
+    ['C:\\Demo;D:\\Other', ['C:\\Demo', 'D:\\Other']],
+    ['C:/Demo;D:/Other', ['C:/Demo', 'D:/Other']],
+    ['/opt/a;/opt/b', ['/opt/a', '/opt/b']],
+    ['/opt/a\n/opt/b', ['/opt/a', '/opt/b']],
+    ['/opt/a:/opt/b', ['/opt/a', '/opt/b']],
+    ['/home/paul/My:Project', ['/home/paul/My:Project']],
+    ['C:\\Demo;; D:\\Other ', ['C:\\Demo', 'D:\\Other']],
+    ['C:\\Demo;C:\\Demo', ['C:\\Demo']],
+    ['/opt/a: /opt/b', ['/opt/a', '/opt/b']],
+  ];
+  for (const [raw, expected] of cases) {
+    assert.deepEqual([...ui.projectFolders(raw)], expected, JSON.stringify(raw));
+  }
+  assert.deepEqual([...ui.projectFolderList({folders: ['/opt/a', '/opt/b']})], ['/opt/a', '/opt/b']);
+  assert.deepEqual([...ui.projectFolderList({paths: ''})], []);
+  assert.deepEqual([...ui.projectFolderList(null)], []);
+});
+
+function folderPage(canReveal) {
+  const copied = [];
+  const posts = [];
+  let lastSelected = '';
+  function node(tag) {
+    return {
+      tag, type: '', className: '', textContent: '', title: '', hidden: false, value: '',
+      children: [], isConnected: true, accept: '',
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = items; },
+      setAttribute() {}, remove() {},
+      select() { lastSelected = this.value; },
+      classList: {add() {}, remove() {}},
+      style: {},
+    };
+  }
+  const nodes = new Map();
+  function $(id) {
+    if (!nodes.has(id)) nodes.set(id, node('div'));
+    return nodes.get(id);
+  }
+  const page = vm.createContext({
+    $, document: {createElement: node, body: {append() {}}, execCommand: () => true},
+    navigator: {clipboard: {writeText: async text => { copied.push(text); }}},
+    setTimeout() {},
+    prefs: {hidden: [], icon: {}, color: {}, parent: {}},
+    projectsList: [{slug: 'demo', name: 'Demo', paths: ''}],
+    isRemovedProject: () => false,
+    canReveal,
+    openMenu: 'demo',
+    postJSON: async (path, body) => { posts.push({path, body}); return {}; },
+    loadProjects() {}, savePrefs() {}, renderProjectTree() {},
+    el: (tag, className, text, title) => Object.assign(node(tag), {className: className || '', textContent: text || '', title: title || ''}),
+    URL, Image: function Image() {}, prompt() { return null; }, confirm() { return false; },
+  });
+  vm.runInContext(block('function projectFolders(paths) {', '// The project menu closes'), page);
+  return {page, copied, posts, $, lastSelected: () => lastSelected};
+}
+
+function allText(root) {
+  const bits = [];
+  const walk = node => {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.textContent === 'string' && node.textContent) bits.push(node.textContent);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(root);
+  return bits.join('\n');
+}
+
+function buttonText(root) {
+  const found = [];
+  const walk = node => {
+    if (!node || typeof node !== 'object') return;
+    if (node.tag === 'button' || node.tag === 'BUTTON') found.push(node.textContent);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(root);
+  return found;
+}
+
+test('the project menu shows each saved folder and reveal sends only the project and index', async () => {
+  const ui = folderPage(true);
+  const menu = ui.page.projectMenu({slug: 'demo', name: 'Demo', paths: 'C:\\Demo;D:\\Other'});
+  assert.deepEqual(buttonText(menu).filter(label => label === 'Copy' || label === 'Reveal'), ['Copy', 'Reveal', 'Copy', 'Reveal']);
+  const copies = [];
+  const reveals = [];
+  const walk = node => {
+    if (!node || typeof node !== 'object') return;
+    if (node.tag === 'button' && node.textContent === 'Copy') copies.push(node);
+    if (node.tag === 'button' && node.textContent === 'Reveal') reveals.push(node);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(menu);
+  await copies[1].onclick({stopPropagation() {}});
+  assert.deepEqual(ui.copied, ['D:\\Other']);
+  await reveals[0].onclick({stopPropagation() {}});
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.posts)), [{path: '/api/projects/reveal', body: {slug: 'demo', index: 0}}]);
+  ui.page.renderProjectFolder({slug: 'demo', name: 'Demo', paths: ''});
+  assert.match(allText(ui.$('projectFolder')), /No folder saved for this project\./);
+  const hidden = folderPage(false);
+  const quiet = hidden.page.projectMenu({slug: 'demo', name: 'Demo', paths: 'C:\\Demo'});
+  assert.deepEqual(buttonText(quiet).filter(label => label === 'Reveal'), []);
+  assert.ok(buttonText(quiet).includes('Copy'));
+});
+
+test('copy uses a text box when the clipboard refuses', async () => {
+  const ui = folderPage(true);
+  ui.page.navigator.clipboard.writeText = async () => { throw Error('denied'); };
+  const menu = ui.page.projectMenu({slug: 'demo', name: 'Demo', paths: 'C:\\Demo'});
+  const copy = [];
+  const walk = node => {
+    if (!node || typeof node !== 'object') return;
+    if (node.tag === 'button' && node.textContent === 'Copy') copy.push(node);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(menu);
+  await copy[0].onclick({stopPropagation() {}});
+  assert.equal(ui.lastSelected(), 'C:\\Demo');
+  assert.equal(copy[0].textContent, 'Copied');
+  assert.equal(ui.copied.length, 0);
+});
+
 test('rememberVisibleReport clears waitingOnViewer only for addressed agent or #id', () => {
   const ctx = vm.createContext({
     latestByAgent: new Map(),

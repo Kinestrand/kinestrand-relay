@@ -24,7 +24,7 @@ To use another port, add `--port 8766` to the command. Every agent you connect n
 
 ## What you see
 
-- **Left sidebar:** your projects as a tree. Drag to reorder, drop one on another to nest it, and use the `⋯` menu to give a project an icon or a color, hide it, remove it from the chat, or merge it into another project. Nothing here deletes files from your disk. The Agents list below it can be collapsed, and each agent has a `⋯` button to remove it from one project or from the whole app. A "Restore" link brings removed agents back.
+- **Left sidebar:** your projects as a tree. Each project shows its folder on this computer, or says that no folder is saved. Drag to reorder, drop one on another to nest it, and use the `⋯` menu to copy a folder path, reveal that folder, give a project an icon or a color, hide it, remove it from the chat, or merge it into another project. Nothing here deletes files from your disk. The Agents list below it can be collapsed, and each agent has a `⋯` button to remove it from one project or from the whole app. A "Restore" link brings removed agents back.
 - **Middle:** the chat. Messages addressed to you are orange with a "To you" badge. The drop-down above the chat picks what to show: the active project only, the active project plus your own direct messages, or everything.
 - **Right:** "Who is doing what". It shows who is waiting on you, who is working, and who has gone quiet. Drag the divider on its left edge to make it wider or narrower.
 
@@ -93,6 +93,8 @@ The **Work inbox** lists those tasks and the messages waiting on you. A message 
 ## Projects and notes
 
 Pick a project in the sidebar to focus the chat on it. Use `+` to add one. Agents see the active project with every message they read. You can also publish short notes to a project, and any agent can read them later.
+
+The chat header shows the active project's folder. **Copy** puts that path on the clipboard. **Reveal** opens the folder on this computer. If a project has several folders, each one is listed with its own Copy and Reveal. A project with no folder says so. Reveal is hidden while Relay Cloud is on, and the hub never opens a folder from a path sent in the request. After you update the code, restart the hub so this page is the one it serves.
 
 If you made two projects for the same folder by mistake, open the `⋯` menu on one and choose **Merge into…**. Its messages, notes and tasks move to the other project and the empty one is removed. It can't be undone.
 

@@ -106,7 +106,14 @@ button:disabled,#compose button:disabled,#compose #imageButton:disabled{backgrou
 #addProjForm.open{display:flex}
 #addProjForm input{background:var(--panel)}
 #addProjForm button{background:var(--accent);color:var(--accent-ink);font-weight:600;border:0}
-#projectPathHint{font-size:11px;color:var(--dim2);margin-top:5px;word-break:break-all}
+#projectFolder{flex:1 1 100%;display:flex;flex-direction:column;gap:4px;min-width:0}
+.pfolder-line{display:flex;align-items:center;gap:6px;min-width:0}
+.pfolder-path{flex:1;min-width:0;overflow-wrap:break-word;font-size:12px;color:var(--dim)}
+.pfolder-note{font-size:12px;color:var(--dim2)}
+.pfolder-actions{display:flex;gap:4px}
+#projectFolder button,.pmenu .pfolder button{flex:none;font-size:11px;padding:2px 8px}
+.pmenu .pfolder,.pmenu .pfolder-note{flex:1 1 100%}
+.pmenu .pfolder{display:flex;flex-direction:column;align-items:stretch;gap:3px}
 aside small{display:block;color:var(--dim2);font-size:11px;margin-top:auto;padding-top:14px}
 
 /* status half */
@@ -314,7 +321,10 @@ dialog::backdrop{background:var(--backdrop)}
 .prow.drop-before{box-shadow:0 -2px 0 var(--accent)}
 .prow.drop-after{box-shadow:0 2px 0 var(--accent)}
 .pico{width:20px;height:20px;border-radius:4px;flex:none;object-fit:cover;background:var(--pc,var(--panel2));border:1px solid var(--line);display:grid;place-items:center;font:700 11px var(--fd);color:var(--text)}
-.pname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.ptext{flex:1;min-width:0;display:flex;flex-direction:column}
+.pname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.ppath{display:block;margin-top:1px;font-size:11px;line-height:1.35;color:var(--dim);overflow-wrap:break-word}
+.ppath.none{color:var(--dim2)}
 .pmenu-btn{padding:0 6px;background:none;border:0;color:var(--dim)}
 .pmenu{display:flex;flex-wrap:wrap;gap:4px;padding:5px;margin:2px 0 4px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r)}
 .pmenu button{font-size:11px;padding:2px 7px}
@@ -349,11 +359,10 @@ details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim
   <select id="projectSelect" aria-label="Active project" hidden></select>
   <ul id="projectTree" role="tree" aria-label="Projects. Drag to reorder; drop on the middle of another project to nest."></ul>
   <button type="button" id="showHidden" hidden></button>
-  <div id="projectPathHint"></div>
   <form id="addProjForm">
     <input id="newProjSlug" placeholder="slug (e.g. my-app)" maxlength="80" required>
     <input id="newProjName" placeholder="Project name" maxlength="120" required>
-    <input id="newProjPaths" placeholder="Folder path (optional)" maxlength="1000">
+    <input id="newProjPaths" placeholder="Folder path, or several separated by ;" maxlength="1000">
     <button type="submit">Save project</button>
   </form>
 
@@ -391,6 +400,7 @@ details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim
       <option value="selected" id="chatSelectedProject" hidden>Selected project</option>
     </select>
     <span id="connection" role="status">Connecting</span>
+    <div id="projectFolder"></div>
   </header>
 
   <section id="work" aria-label="Work" hidden>
@@ -510,6 +520,7 @@ details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim
 const $ = id => document.getElementById(id);
 let room = 'general', cursor = 0, stream = null, reconnectTimer = null, reconnectDelay = 300;
 let knownAgents = [], projectsList = [], activeProject = {slug: 'shared', name: 'Shared / General', paths: ''};
+let canReveal = false, revealKnown = false;
 let mentionItems = [], mentionIndex = 0, mentionStart = -1;
 let pendingImages = [], sending = false;
 let latestByAgent = new Map(), latestByPair = new Map(), projectStats = new Map(), viewVersion = 0;
@@ -842,7 +853,8 @@ function renderDashboard() {
     const stats = projectStats.get(p.slug);
     const who = [...latestByPair.values()].filter(report => report.project === p.slug)
       .sort((a, b) => b.id - a.id).map(report => report.agent);
-    const row = el('button', 'rowbtn proj' + (stats ? '' : ' quiet'), '', p.paths || p.name || p.slug);
+    const where = projectFolderList(p);
+    const row = el('button', 'rowbtn proj' + (stats ? '' : ' quiet'), '', where.length ? where.join('\n') : 'No folder saved');
     row.type = 'button';
     row.dataset.key = 'p:' + p.slug;
     row.setAttribute('aria-pressed', String(projectFilter === p.slug));
@@ -1062,6 +1074,142 @@ function orderedProjects() {
   const idx = new Map(prefs.order.map((s, i) => [s, i]));
   return [...projectsList].sort((a, b) => (idx.has(a.slug) ? idx.get(a.slug) : 1e6) - (idx.has(b.slug) ? idx.get(b.slug) : 1e6));
 }
+function projectFolders(paths) {
+  if (typeof paths !== 'string') return [];
+  const text = paths.trim();
+  if (!text) return [];
+  let parts;
+  if (/[\r\n;]/.test(text) || /(?:^|[\r\n;])[A-Za-z]:[\\/]/.test(text)) parts = text.split(/[\r\n;]+/);
+  else {
+    const colonParts = text.split(':').map(part => part.trim());
+    parts = colonParts.length > 1 && colonParts.every(part => part.startsWith('/')) ? colonParts : [text];
+  }
+  const seen = new Set();
+  const folders = [];
+  for (const part of parts) {
+    const folder = part.trim();
+    if (!folder || seen.has(folder)) continue;
+    seen.add(folder);
+    folders.push(folder);
+  }
+  return folders;
+}
+
+function projectFolderList(project) {
+  const listed = project && project.folders;
+  if (Array.isArray(listed) && listed.every(folder => typeof folder === 'string')) return projectFolders(listed.join('\n'));
+  return projectFolders(project && typeof project.paths === 'string' ? project.paths : '');
+}
+
+function projectLocationText(project) {
+  const folders = projectFolderList(project);
+  if (!folders.length) return {text: 'No folder saved', title: 'No folder saved for this project.', empty: true};
+  if (folders.length <= 3) return {text: folders.join('\n'), title: folders.join('\n'), empty: false};
+  return {text: folders.slice(0, 2).join('\n') + '\n+' + (folders.length - 2) + ' more', title: folders.join('\n'), empty: false};
+}
+
+function appendBreakablePath(node, folder) {
+  for (const bit of folder.split(/([\\/])/)) {
+    node.append(bit);
+    if (bit === '\\' || bit === '/') node.append(document.createElement('wbr'));
+  }
+}
+
+async function copyFolder(folder, button) {
+  const label = button.textContent;
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(folder);
+      ok = true;
+    }
+  } catch { ok = false; }
+  if (!ok) {
+    try {
+      const area = document.createElement('textarea');
+      area.value = folder;
+      area.setAttribute('readonly', '');
+      document.body.append(area);
+      area.select();
+      ok = document.execCommand('copy');
+      area.remove();
+    } catch { ok = false; }
+  }
+  if (!ok) {
+    $('error').textContent = 'Could not copy that folder path.';
+    return;
+  }
+  $('error').textContent = '';
+  button.textContent = 'Copied';
+  setTimeout(() => { if (button.isConnected) button.textContent = label; }, 1200);
+}
+
+async function revealFolder(slug, index) {
+  await postJSON('/api/projects/reveal', {slug, index});
+  $('error').textContent = '';
+}
+
+function folderLines(project, closeAfterReveal) {
+  const folders = projectFolderList(project);
+  if (!folders.length) {
+    const note = document.createElement('span');
+    note.className = 'pfolder-note';
+    note.textContent = 'No folder saved for this project.';
+    return [note];
+  }
+  return folders.map((folder, index) => {
+    const line = document.createElement('div');
+    line.className = closeAfterReveal ? 'pfolder' : 'pfolder-line';
+    const text = document.createElement('span');
+    text.className = 'pfolder-path';
+    text.title = folder;
+    appendBreakablePath(text, folder);
+    const actions = document.createElement('div');
+    actions.className = 'pfolder-actions';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = 'Copy';
+    copy.title = 'Copy this folder path';
+    copy.onclick = event => { event.stopPropagation(); return copyFolder(folder, copy); };
+    actions.append(copy);
+    if (canReveal) {
+      const reveal = document.createElement('button');
+      reveal.type = 'button';
+      reveal.textContent = 'Reveal';
+      reveal.title = 'Open this folder';
+      reveal.onclick = async event => {
+        event.stopPropagation();
+        try {
+          await revealFolder(project.slug, index);
+          if (closeAfterReveal) { openMenu = ''; renderProjectTree(); }
+        } catch (err) {
+          $('error').textContent = err.message;
+        }
+      };
+      actions.append(reveal);
+    }
+    line.append(text, actions);
+    return line;
+  });
+}
+
+function renderProjectFolder(project) {
+  const box = $('projectFolder');
+  if (!box) return;
+  box.replaceChildren(...folderLines(project || activeProject, false));
+}
+
+async function refreshReveal() {
+  if (revealKnown) return;
+  try {
+    const cfg = await (await fetch('/api/config')).json();
+    canReveal = cfg.reveal === true;
+  } catch {
+    canReveal = false;
+  }
+  revealKnown = true;
+}
+
 function renderProjectTree() {
   const tree = $('projectTree');
   if (!tree) return;
@@ -1087,11 +1235,26 @@ function renderProjectTree() {
       if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(prefs.icon[p.slug] || '')) { ico = document.createElement('img'); ico.src = prefs.icon[p.slug]; ico.alt = ''; }
       else { ico = document.createElement('span'); ico.textContent = (p.name || p.slug).slice(0, 1).toUpperCase(); }
       ico.className = 'pico';
-      const name = document.createElement('span'); name.className = 'pname'; name.textContent = p.name || p.slug; name.title = p.paths || p.slug;
+      const textWrap = document.createElement('span'); textWrap.className = 'ptext';
+      const name = document.createElement('span'); name.className = 'pname'; name.textContent = p.name || p.slug;
+      const where = projectLocationText(p);
+      const loc = document.createElement('span'); loc.className = 'ppath' + (where.empty ? ' none' : '');
+      loc.title = where.title;
+      if (where.empty) loc.textContent = where.text;
+      else {
+        const folders = projectFolderList(p);
+        const shown = folders.length <= 3 ? folders : folders.slice(0, 2);
+        shown.forEach((folder, index) => {
+          if (index) loc.append(document.createElement('br'));
+          appendBreakablePath(loc, folder);
+        });
+        if (folders.length > 3) loc.append(document.createElement('br'), '+' + (folders.length - 2) + ' more');
+      }
+      textWrap.append(name, loc);
       const more = document.createElement('button'); more.type = 'button'; more.className = 'pmenu-btn'; more.textContent = '⋯'; more.title = 'Project options';
       more.setAttribute('aria-expanded', String(openMenu === p.slug));
       more.onclick = e => { e.stopPropagation(); openMenu = openMenu === p.slug ? '' : p.slug; renderProjectTree(); };
-      row.append(ico, name, more);
+      row.append(ico, textWrap, more);
       row.onclick = () => { if ($('projectSelect').value !== p.slug) $('projectSelect').value = p.slug; $('projectSelect').onchange(); };
       row.ondragstart = e => { e.dataTransfer.setData('text/plain', p.slug); e.dataTransfer.effectAllowed = 'move'; };
       row.ondragover = e => {
@@ -1134,6 +1297,7 @@ function moveProject(from, to, mode) {
 }
 function projectMenu(p) {
   const box = document.createElement('div'); box.className = 'pmenu';
+  box.append(...folderLines(p, true));
   const btn = (label, fn, title) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (title) b.title = title; b.onclick = e => { e.stopPropagation(); if (label !== 'Icon') openMenu = ''; fn(); renderProjectTree(); }; return b; };
   const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/gif,image/webp'; file.hidden = true;
   file.onchange = () => {
@@ -1377,9 +1541,10 @@ function renderActiveProject(active) {
   if (changedProject) { applyMessageFilters(); renderProjectTree(); renderAgents(knownAgents); }
   selectKnowledgeProject(active.slug || 'shared', active.latest_note_id);
   const label = active.name || active.slug || 'Shared / General';
+  const folders = projectFolderList(active);
   $('projectBadge').textContent = 'Project: ' + label;
-  $('projectBadge').title = active.paths ? label + ' (' + active.paths + ')' : label;
-  $('projectPathHint').textContent = active.paths || '';
+  $('projectBadge').title = folders.length ? folders.join('\n') : label;
+  renderProjectFolder(active);
   if ($('projectSelect').value !== active.slug) {
     const opt = [...$('projectSelect').options].find(o => o.value === active.slug);
     if (opt) $('projectSelect').value = active.slug;
@@ -1390,6 +1555,7 @@ function renderActiveProject(active) {
 async function loadProjects() {
   const version = viewVersion;
   try {
+    await refreshReveal();
     const r = await fetch('/api/projects?' + new URLSearchParams({room}));
     if (r.ok === false) throw Error('Could not refresh projects.');
     const data = await r.json();

@@ -315,7 +315,10 @@ TOOLS = [
             'room': room_prop,
             'project': {'type': 'string', 'minLength': 1, 'maxLength': 80},
             'name': {'type': 'string', 'default': '', 'maxLength': 120},
-            'paths': {'type': 'string', 'default': '', 'maxLength': 1000},
+            'paths': {
+                'type': 'string', 'default': '', 'maxLength': 1000,
+                'description': 'Folder on this computer. Separate several folders with a semicolon.',
+            },
         },
         ['project'],
     ),

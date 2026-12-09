@@ -13,6 +13,8 @@ import secrets
 import socket
 import sqlite3
 import struct
+import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -571,9 +573,101 @@ def merge_projects(source, target):
     return {'merged': src, 'into': dst}
 
 
+# A drive letter uses a colon, so a colon splits folders only when every piece is absolute.
+_WIN_DRIVE = re.compile(r'(?:^|[\r\n;])[A-Za-z]:[\\/]')
+
+
+def project_folders(paths):
+    """Split a stored paths string into folder locations, in order, without duplicates."""
+    if not isinstance(paths, str):
+        return []
+    text = paths.strip()
+    if not text:
+        return []
+    if re.search(r'[\r\n;]', text) or _WIN_DRIVE.search(text):
+        parts = re.split(r'[\r\n;]+', text)
+    else:
+        colon_parts = [part.strip() for part in text.split(':')]
+        parts = colon_parts if len(colon_parts) > 1 and all(part.startswith('/') for part in colon_parts) else [text]
+    folders = []
+    for part in parts:
+        folder = part.strip()
+        if folder and folder not in folders:
+            folders.append(folder)
+    return folders
+
+
+def annotate_project(row):
+    project = dict(row)
+    project['folders'] = project_folders(project.get('paths') or '')
+    return project
+
+
+def directory_for_reveal(folders, index):
+    """Return the saved folder at index. The index is the only choice; no path is accepted here."""
+    if not folders:
+        raise ValueError('No folder saved for this project')
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0 or index >= len(folders):
+        raise ValueError('Unknown folder for this project')
+    raw = folders[index]
+    if not isinstance(raw, str) or '\x00' in raw or any(ch in raw for ch in '\r\n'):
+        raise ValueError('That saved location is not a folder')
+    try:
+        path = Path(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('That saved location is not a folder') from exc
+    if not path.is_absolute():
+        raise ValueError('That saved location is not a folder')
+    try:
+        if not path.is_dir():
+            raise ValueError('That folder is not on this computer')
+        resolved = path.resolve()
+    except OSError as exc:
+        raise ValueError('That folder is not on this computer') from exc
+    if not resolved.is_absolute() or not resolved.is_dir():
+        raise ValueError('That saved location is not a folder')
+    return resolved
+
+
+def open_folder(folder):
+    """Open a directory in the file manager on this computer. Relay Cloud never reaches this."""
+    if cloud_mode():
+        raise RuntimeError('Reveal is off')
+    target = str(folder)
+    sink = os.environ.get('KINESTRAND_RELAY_REVEAL_SINK', '').strip()
+    if sink:
+        with Path(sink).open('a', encoding='utf-8') as handle:
+            handle.write(target + '\n')
+        return
+    try:
+        if os.name == 'nt':
+            os.startfile(target)  # a directory opens in the file manager
+        elif sys.platform == 'darwin':
+            subprocess.run(['open', target], check=False, timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run(['xdg-open', target], check=False, timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError('Could not open that folder') from exc
+
+
+def reveal_project_folder(slug, index):
+    """Open one folder already saved on a real project. Returns False when Reveal is off."""
+    if cloud_mode():
+        return False
+    with connect() as db:
+        row = db.execute('SELECT paths FROM projects WHERE slug=? COLLATE NOCASE', (slug,)).fetchone()
+        if not row:
+            raise ValueError('Unknown project')
+        folder = directory_for_reveal(project_folders(row['paths'] or ''), index)
+    open_folder(folder)
+    return True
+
+
 def list_projects_data(db, room):
     projects = [
-        dict(r)
+        annotate_project(r)
         for r in db.execute(
             'SELECT slug, name, paths, updated FROM projects ORDER BY CASE WHEN slug="shared" THEN 0 ELSE 1 END, lower(name)'
         )
@@ -585,7 +679,7 @@ def active_project_for_room(db, room):
     state = db.execute('SELECT project, updated_by, updated FROM room_state WHERE room=?', (room,)).fetchone()
     slug = state['project'] if state and state['project'] else 'shared'
     project = db.execute('SELECT slug, name, paths FROM projects WHERE slug=? COLLATE NOCASE', (slug,)).fetchone()
-    active = dict(project) if project else {'slug': slug, 'name': slug, 'paths': ''}
+    active = annotate_project(project) if project else {'slug': slug, 'name': slug, 'paths': '', 'folders': []}
     newest = db.execute('SELECT MAX(id) FROM project_notes WHERE project=?', (active['slug'],)).fetchone()[0]
     return {**active, 'room': room, 'updated_by': state['updated_by'] if state else '',
             'updated': state['updated'] if state else 0, 'latest_note_id': newest or 0}
@@ -1031,6 +1125,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({
                     'name': 'Kinestrand Relay',
                     'owner': OWNER_LABEL,
+                    'reveal': not cloud_mode(),
                 })
             elif url.path.startswith('/uploads/'):
                 ident = url.path.removeprefix('/uploads/')
@@ -1184,7 +1279,7 @@ class Handler(BaseHTTPRequestHandler):
         valid_paths = {
             '/api/uploads', '/api/knowledge', '/api/work',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
-            '/api/projects/merge', '/api/projects/rename',
+            '/api/projects/merge', '/api/projects/rename', '/api/projects/reveal',
         }
         if path not in valid_paths:
             return self.reply({'error': 'Not found'}, 404)
@@ -1208,6 +1303,19 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == '/api/knowledge':
                 return self.reply(publish_note(data), 201)
+
+            if path == '/api/projects/reveal':
+                # A hosted hub must never open a folder, even for a local-looking request.
+                if cloud_mode():
+                    return self.reply({'error': 'Not found'}, 404)
+                if any(key in data for key in ('path', 'paths', 'folder')):
+                    raise ValueError('Reveal opens a saved project folder')
+                slug = data.get('slug')
+                if not isinstance(slug, str) or not slug.strip():
+                    raise ValueError('Project slug required')
+                if not reveal_project_folder(slug.strip(), data.get('index', 0)):
+                    return self.reply({'error': 'Not found'}, 404)
+                return self.reply({'ok': True})
 
             if path == '/api/projects/rename':
                 slug, name = data.get('slug'), data.get('name')
