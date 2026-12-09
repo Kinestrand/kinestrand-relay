@@ -12,11 +12,13 @@ _FAMILIES = ('agents', 'credits')
 
 
 def render_picker(*, demo=False):
+    if not demo:
+        return read_page('availability.html')
     catalog = load_plans()
     chrome = (PAGES / 'picker.html').read_text(encoding='utf-8')
     return Template(chrome).substitute(
-        demo_script=read_page('demo.js') if demo else '',
-        heading='Local payment simulation' if demo else 'Proposed prices',
+        demo_script=read_page('demo.js'),
+        heading='Local payment simulation',
         save_percent=str(catalog['yearly_discount_percent']),
         cards=''.join(_card(catalog, family) for family in _FAMILIES),
     )
@@ -35,7 +37,7 @@ def _card(catalog, family):
         return ''
     first = plans[0]
     element = 'plan-agents' if family == 'agents' else 'plan-credits'
-    button = 'Start 7-day free trial' if any(plan['has_trial'] for plan in plans) else 'Subscribe'
+    button = 'Simulate 7-day trial' if any(plan['has_trial'] for plan in plans) else 'Simulate payment'
     button_id = 'start-trial' if family == 'agents' else 'subscribe'
     options = []
     blocks = []

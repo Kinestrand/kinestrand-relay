@@ -12,10 +12,7 @@ from cloud.webhooks import (
     LiveModeError, SignatureError, apply_event, assert_webhook_secret, verify_signature,
 )
 
-_HTML = {
-    '/billing/settings': 'settings.html',
-    '/billing/credits': 'credits.html',
-}
+_PAGES = ('/billing', '/billing/', '/billing/settings', '/billing/credits')
 _MAX_BODY = 1_000_000
 _CSP = (
     "default-src 'self'; style-src 'self'; script-src 'unsafe-inline'; img-src 'self'; "
@@ -38,17 +35,14 @@ def dispatch(handler, method):
 
 
 def _owned(path, method):
-    if method == 'GET' and path in ('/billing', '/billing/', '/billing/billing.css', *_HTML):
+    if method == 'GET' and path in (*_PAGES, '/billing/billing.css'):
         return True
     return method == 'POST' and path == '/billing/webhook'
 
 
 def _get(handler, path):
-    if path in ('/billing', '/billing/'):
+    if path in _PAGES:
         _send(handler, 200, render_picker(), 'text/html; charset=utf-8')
-        return
-    if path in _HTML:
-        _send(handler, 200, read_page(_HTML[path]), 'text/html; charset=utf-8')
         return
     _send(handler, 200, read_page('billing.css'), 'text/css; charset=utf-8')
 

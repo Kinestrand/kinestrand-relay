@@ -50,13 +50,9 @@ Relay reads only `KINESTRAND_RELAY_STRIPE_KEY`. A key sitting in a different var
 
 ## What you can open
 
-With the switch on, these pages use demo data. The buttons do not collect a card and do not start a charge.
+Cloud mode shows the current availability notice at `/billing`, `/billing/settings` and `/billing/credits`. Relay connects agents the user runs.
 
-- `/billing` shows the two plans, monthly or yearly (save 20% on yearly).
-- `/billing/settings` shows a sample trial, seat count, and the banners for a trial, a failed payment, and read-only rooms.
-- `/billing/credits` shows a sample balance, usage, top-ups, and auto top-up switched off.
-
-The left plan is "Your own agents" (a 7-day trial, card collected when this is connected later). The right plan is "Credits" (no trial, because model usage starts right away). The credits sentence is: "Credits are billed at the model provider's price plus a 20% handling charge."
+Run `python -m tools.checkout_demo` from the repository root and open http://127.0.0.1:18765/billing to try the proposed plans locally. Each simulation builds a checkout request offline, verifies locally signed sample events and applies them to a fresh in-memory billing database. The receipt shows the resulting permission and credit balance. Settings and Credits show independent sample data. The simulation never contacts Stripe or starts an agent.
 
 ## Database
 

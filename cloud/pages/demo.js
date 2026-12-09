@@ -7,7 +7,6 @@ receipt.setAttribute('role', 'status');
 note.before(receipt);
 const buttons = document.querySelectorAll('.card button');
 buttons.forEach(button => {
-  button.textContent = button.id === 'subscribe' ? 'Simulate payment' : 'Simulate 7-day trial';
   button.addEventListener('click', async () => {
     const select = button.closest('.card').querySelector('select');
     const label = select.selectedOptions[0].textContent;
