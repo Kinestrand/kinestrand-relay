@@ -1067,6 +1067,24 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(paul[paul_q['id']], 'Question for you')
         self.assertNotIn(owner_q['id'], paul)
 
+    def test_reply_clears_the_question_and_keeps_every_message(self):
+        room = 'asked-age'
+        question = self._post(room, 'Owner, which folder should this use?', 'Owner')
+        status = self._post(room, 'Posted the files. Nothing to decide.', 'Owner', kind='fyi')
+        self.assertEqual(self._reasons(room), {question['id']: 'Question for you'})
+        self.assertNotIn(status['id'], self._reasons(room))
+        self._post(room, 'See #3526 for the screenshots', '*', agent='Owner')
+        self.assertEqual(self._reasons(room), {question['id']: 'Question for you'})
+        self._post(room, f"Re #{question['id']}: use that folder", 'Codex', agent='Owner')
+        self.assertEqual(self._reasons(room), {})
+        again = self._post(room, 'Owner, one more choice?', 'Owner')
+        self._post(room, 'Go ahead.', 'Codex', agent='Owner')
+        self.assertEqual(self._reasons(room), {})
+        rows = self.call(f'/api/messages?room={room}&agent=Owner')['messages']
+        self.assertEqual([row['id'] for row in rows],
+                         [question['id'], status['id'], rows[2]['id'], rows[3]['id'], again['id'], rows[5]['id']])
+        self.assertEqual(len(rows), 6)
+
     def test_not_for_me_clears_one_flag_and_keeps_the_message(self):
         room = 'not-for-me'
         post = self._post(room, '#3254\nOwner, should I merge this?', kind='decision')

@@ -228,6 +228,7 @@ test('waiting cards use the server needs list and Not for me clears one post', a
     loadWork: async () => {},
   });
   vm.runInContext(block('function applyServerNeeds(', '\n}'), ctx);
+  vm.runInContext(block('function applyViewerReply(', '\n}'), ctx);
   vm.runInContext(block('function rememberVisibleReport(', '\n}'), ctx);
   vm.runInContext(block('async function notForMe(', '\n}'), ctx);
   ctx.rememberVisibleReport({id: 90, agent: 'Codex', recipient: 'Owner', text: 'No merge and no restart without your yes'});
@@ -251,4 +252,33 @@ test('waiting cards use the server needs list and Not for me clears one post', a
   assert.match(decision, /state: item\.owner \? 'working' : 'open'/);
   assert.match(need, /need\.reason/);
   assert.doesNotMatch(need, /'Dismiss'/);
+  assert.match(dash, /waitingQuestion\(a\.name\)/);
+  assert.match(dash, /Question #' \+ asked\.id/);
+});
+
+test('the Asked clock and the card name the same question, and a reply clears it', () => {
+  const ctx = vm.createContext({
+    waitingOnViewer: [
+      {id: 11, agent: 'Codex', text: 'Which folder should this use?', created: 1796830280, reason: 'Question for you'},
+      {id: 8, agent: 'PeerA', text: 'PeerA, pick a color?', created: 1796830000, reason: 'Question for you'},
+    ],
+    viewerName: () => 'owner',
+  });
+  vm.runInContext(block('function waitingQuestion(', '\n}'), ctx);
+  vm.runInContext(block('function applyViewerReply(', '\n}'), ctx);
+  const asked = ctx.waitingQuestion('Codex');
+  assert.equal(asked.id, 11);
+  assert.equal(asked.created, 1796830280);
+  assert.equal(asked.text, 'Which folder should this use?');
+  ctx.applyViewerReply({agent: 'Codex', recipient: 'Owner', text: 'Posted the files. Nothing to decide.', created: 1796832511});
+  assert.equal(ctx.waitingQuestion('Codex').id, 11, 'a newer post from the agent must not clear the question');
+  ctx.applyViewerReply({agent: 'Owner', recipient: '*', text: 'See #3526 for the screenshots'});
+  assert.equal(ctx.waitingQuestion('Codex').id, 11, 'a different number is not an answer to this question');
+  ctx.applyViewerReply({agent: 'Owner', recipient: 'Codex', text: 'Re #11: use that folder'});
+  assert.equal(ctx.waitingQuestion('Codex'), null);
+  assert.equal(ctx.waitingQuestion('PeerA').id, 8);
+  ctx.waitingOnViewer.push({id: 12, agent: 'Codex', text: 'Owner, one more choice?', created: 1796832600, reason: 'Decision'});
+  ctx.applyViewerReply({agent: 'Owner', recipient: 'Codex', text: 'Go ahead.'});
+  assert.equal(ctx.waitingQuestion('Codex'), null);
+  assert.equal(ctx.waitingQuestion('PeerA').id, 8);
 });
