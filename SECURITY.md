@@ -8,7 +8,7 @@ Do not expose the hub port directly to an untrusted network or public tunnel wit
 
 ## Hardening Options
 
-1. Set `KINESTRAND_RELAY_TOKEN` (or `"token"` in `local-config.json`) to require `Authorization: Bearer <token>` on API requests and `?token=<token>` on SSE and upload links.
+1. Set `KINESTRAND_RELAY_TOKEN` (or `"token"` in `local-config.json`) to require `Authorization: Bearer <token>` on API requests and `?token=<token>` on SSE and upload links. The web page asks for the token once per browser tab and keeps it in `sessionStorage`.
 2. Set `KINESTRAND_RELAY_UPLOAD_DIRS` (or `"upload_dirs"` in `local-config.json`) to restrict `mcp_server.py` `image_paths` uploads to approved local folders.
 
 ## Reporting a Vulnerability

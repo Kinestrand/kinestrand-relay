@@ -114,7 +114,14 @@ def telegram_settings():
 
 
 TELEGRAM_AGENT = 'Telegram'
-_pairing = {}  # {'code': ...} while waiting for the owner to message their new bot
+_pairing = {}  # {'code', 'expires', 'misses'} while waiting for the owner to message their new bot
+PAIRING_SECONDS = 600  # a code stops working after ten minutes, then a fresh one replaces it
+PAIRING_MISSES = 5  # wrong guesses allowed per code, so a six-digit code can't be enumerated
+
+
+def new_pairing_code():
+    _pairing.clear()
+    _pairing.update(code=f'{secrets.randbelow(10**6):06d}', expires=time.time() + PAIRING_SECONDS, misses=0)
 
 
 def telegram_api(token, method, **params):
@@ -127,8 +134,9 @@ def ensure_pairing():
     """A saved token with no linked chat needs a code to pair with. The code lives in memory, so a hub restart
     mid-pairing used to lose it and leave Telegram stuck: make a fresh one whenever it is missing."""
     cfg = load_config()
-    if cfg.get('telegram_bot_token') and not telegram_settings() and not _pairing:
-        _pairing['code'] = f'{secrets.randbelow(10**6):06d}'
+    if cfg.get('telegram_bot_token') and not telegram_settings() and (
+            not _pairing or time.time() >= _pairing.get('expires', 0)):
+        new_pairing_code()
 
 
 def telegram_status():
@@ -147,7 +155,7 @@ def telegram_connect(token):
         me = telegram_api(token, 'getMe')
     except Exception:
         raise ValueError('Telegram rejected that token. Copy it again from @BotFather.')
-    _pairing['code'] = f'{secrets.randbelow(10**6):06d}'
+    new_pairing_code()
     save_config(telegram_bot_token=token, telegram_bot_name=me.get('username', ''), telegram_chat_id=None)
     return telegram_status()
 
@@ -163,12 +171,24 @@ def telegram_disconnect():
 def telegram_pair(update, token):
     """If this update carries the pairing code, link its chat as the owner's and confirm."""
     msg = update.get('message') or {}
-    if _pairing.get('code') and _pairing['code'] in (msg.get('text') or '') and (msg.get('chat') or {}).get('type') == 'private':
-        chat = str(msg['chat']['id'])
-        save_config(telegram_chat_id=chat)
-        _pairing.clear()
-        telegram_api(token, 'sendMessage', chat_id=chat, text='Connected to Kinestrand Relay. Alerts will arrive here; '
-                     'reply to talk to your agents. Start a message with @AgentName to reach one agent.')
+    if not _pairing.get('code') or (msg.get('chat') or {}).get('type') != 'private':
+        return
+    if time.time() >= _pairing.get('expires', 0):
+        new_pairing_code()
+        return
+    guess = (msg.get('text') or '').strip()
+    if guess.startswith('/start '):  # a t.me deep link sends "/start <code>"
+        guess = guess[7:].strip()
+    if not hmac.compare_digest(guess.encode(), _pairing['code'].encode()):
+        _pairing['misses'] += 1
+        if _pairing['misses'] >= PAIRING_MISSES:  # too many wrong guesses: this code is dead, make another
+            new_pairing_code()
+        return
+    chat = str(msg['chat']['id'])
+    save_config(telegram_chat_id=chat)
+    _pairing.clear()
+    telegram_api(token, 'sendMessage', chat_id=chat, text='Connected to Kinestrand Relay. Alerts will arrive here; '
+                 'reply to talk to your agents. Start a message with @AgentName to reach one agent.')
 
 
 _telegram_last = [0.0]
