@@ -22,6 +22,6 @@ jobs:
         with:
           node-version: "20"
       - name: Run Python tests
-        run: python -m unittest test_chat test_chat_hook test_cloud_billing
+        run: python -m unittest test_chat test_chat_hook test_cloud_billing test_cloud_hosting test_offsite_backup
       - name: Run UI tests
         run: node --test test_ui.cjs

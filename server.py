@@ -6,6 +6,7 @@ import base64
 import binascii
 import contextlib
 import hmac
+import importlib.util
 import json
 import os
 import re
@@ -279,9 +280,24 @@ class FastThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+def data_dir():
+    """Folder for SQLite and uploads. Unset means the folder that holds server.py."""
+    raw = os.environ.get('KINESTRAND_RELAY_DATA_DIR', '').strip()
+    if not raw:
+        return ROOT
+    path = Path(raw)
+    if not path.is_absolute():
+        raise SystemExit('KINESTRAND_RELAY_DATA_DIR must be an absolute path')
+    return path
+
+
+def uploads_dir():
+    return data_dir() / 'uploads'
+
+
 @contextlib.contextmanager
 def connect():
-    db = sqlite3.connect(ROOT / 'chat.sqlite3', timeout=10)
+    db = sqlite3.connect(data_dir() / 'chat.sqlite3', timeout=10)
     db.row_factory = sqlite3.Row
     db.execute('PRAGMA busy_timeout=5000')
     try:
@@ -407,7 +423,7 @@ def upload_data(row, include_local_path=False):
     item = dict(row)
     item['url'] = '/uploads/' + item['id']
     if include_local_path:
-        item['local_path'] = str((ROOT / 'uploads' / item['id']).resolve())
+        item['local_path'] = str((uploads_dir() / item['id']).resolve())
     return item
 
 
@@ -439,7 +455,7 @@ def save_upload(data, include_local_path=False):
     name = name.replace('\\', '/').rsplit('/', 1)[-1]
     name = ''.join(c for c in name if ord(c) >= 32 and ord(c) != 127).strip()[:160] or 'image'
     ident = secrets.token_hex(16) + IMAGE_EXTENSIONS[mime]
-    folder = ROOT / 'uploads'
+    folder = uploads_dir()
     folder.mkdir(exist_ok=True)
     target = folder / ident
     try:
@@ -463,7 +479,7 @@ def selected_uploads(db, values, include_local_path=False):
         if not isinstance(ident, str) or not UPLOAD_ID.fullmatch(ident):
             raise ValueError('Invalid attachment ID')
         row = db.execute('SELECT * FROM uploads WHERE id=?', (ident,)).fetchone()
-        if row is None or not (ROOT / 'uploads' / ident).is_file():
+        if row is None or not (uploads_dir() / ident).is_file():
             raise ValueError('Attachment not found; upload it again')
         if ident not in {item['id'] for item in result}:
             result.append(upload_data(row, include_local_path=include_local_path))
@@ -946,12 +962,26 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def allowed(self):
-        host = self.headers.get('Host', '')
+        host_name, host_port = split_host_header(self.headers.get('Host', ''))
         origin = self.headers.get('Origin')
-        port = self.server.server_port
-        return host in {f'127.0.0.1:{port}', f'localhost:{port}', f'[::1]:{port}'} and (
-            not origin or origin in {f'http://127.0.0.1:{port}', f'http://localhost:{port}', f'http://[::1]:{port}'}
-        )
+        listen = str(self.server.server_port)
+        if host_name in {'127.0.0.1', 'localhost', '[::1]'} and (not host_port or host_port == listen):
+            return not origin or origin in {
+                f'http://127.0.0.1:{listen}',
+                f'http://localhost:{listen}',
+                f'http://[::1]:{listen}',
+            }
+        names = public_host_names()
+        if host_name not in names:
+            return False
+        if host_port and host_port not in {'80', '443', listen}:
+            return False
+        if not origin:
+            return True
+        lowered = origin.strip().lower()
+        return any(lowered in {
+            f'https://{name}', f'http://{name}', f'https://{name}:443', f'http://{name}:80',
+        } for name in names)
 
     def authorized(self, query=None):
         if not API_TOKEN:
@@ -969,6 +999,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get('X-Relay-Local-Paths') == '1'
 
     def do_GET(self):
+        if urlparse(self.path).path == '/healthz':
+            return self.reply({'ok': True})
         if not self.allowed():
             return self.reply({'error': 'Local requests only'}, 403, close=True)
         if cloud_dispatch(self, 'GET'):
@@ -1038,7 +1070,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({'error': 'Not found'}, 404)
                 with connect() as db:
                     upload = db.execute('SELECT * FROM uploads WHERE id=?', (ident,)).fetchone()
-                target = ROOT / 'uploads' / ident
+                target = uploads_dir() / ident
                 if upload is None or not target.is_file():
                     return self.reply({'error': 'Not found'}, 404)
                 body = target.read_bytes()
@@ -1383,15 +1415,98 @@ def guard_cloud_stripe_key():
         raise SystemExit(1) from None
 
 
+def public_host_names():
+    """Hostnames that may call the hub when it is on a network. Empty keeps loopback only."""
+    names = []
+    for part in os.environ.get('KINESTRAND_RELAY_PUBLIC_HOSTS', '').split(','):
+        name = part.strip().lower().rstrip('.')
+        if not name or any(mark in name for mark in '/\\ \t'):
+            continue
+        if name.startswith('[') and ']' in name:
+            name = name[:name.index(']') + 1]
+        elif ':' in name:
+            name = name.split(':', 1)[0]
+        if name and name not in names:
+            names.append(name)
+    return tuple(names)
+
+
+def split_host_header(value):
+    value = (value or '').strip().lower()
+    if value.startswith('['):
+        end = value.find(']')
+        if end == -1:
+            return value, ''
+        rest = value[end + 1:]
+        return value[:end + 1], rest[1:] if rest.startswith(':') else ''
+    if value.count(':') == 1:
+        host, port = value.rsplit(':', 1)
+        if port.isdigit():
+            return host, port
+    return value, ''
+
+
+def bind_host():
+    """Address to listen on. Loopback unless KINESTRAND_RELAY_BIND is set."""
+    return os.environ.get('KINESTRAND_RELAY_BIND', '').strip() or '127.0.0.1'
+
+
+def listen_port(cli_port):
+    """--port wins. Otherwise KINESTRAND_RELAY_PORT, otherwise 8765."""
+    if cli_port is not None:
+        return cli_port
+    raw = os.environ.get('KINESTRAND_RELAY_PORT', '').strip()
+    if not raw:
+        return 8765
+    try:
+        port = int(raw)
+    except ValueError:
+        raise SystemExit('KINESTRAND_RELAY_PORT must be an integer') from None
+    if not 1 <= port <= 65535:
+        raise SystemExit('KINESTRAND_RELAY_PORT must be from 1 to 65535')
+    return port
+
+
+def start_offsite_backup():
+    """Nightly R2 copy. Off unless every backup setting is present. Never stops the hub."""
+    names = (
+        'KINESTRAND_RELAY_R2_BUCKET',
+        'KINESTRAND_RELAY_R2_ENDPOINT',
+        'KINESTRAND_RELAY_R2_ACCESS_KEY_ID',
+        'KINESTRAND_RELAY_R2_SECRET_ACCESS_KEY',
+    )
+    values = [os.environ.get(name, '').strip() for name in names]
+    if not any(values):
+        return
+    tool = ROOT / 'tools' / 'offsite_backup.py'
+    if not tool.is_file():
+        print('Offsite backup is off because the backup tool is not next to the server.', flush=True)
+        return
+    spec = importlib.util.spec_from_file_location('kinestrand_offsite_backup', tool)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if not all(values):
+        print('Offsite backup is off because its settings are incomplete.', flush=True)
+        return
+    module.start_nightly()
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--port', type=int, default=None)
     args = parser.parse_args()
     guard_cloud_stripe_key()
+    folder = data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.environ.get('KINESTRAND_RELAY_DATA_DIR', '').strip():
+        uploads_dir().mkdir(parents=True, exist_ok=True)
     init_db()
     threading.Thread(target=telegram_poll_loop, daemon=True).start()
-    server = FastThreadingHTTPServer(('127.0.0.1', args.port), Handler)
-    print(f'Kinestrand Relay: http://127.0.0.1:{args.port}', flush=True)
+    start_offsite_backup()
+    host = bind_host()
+    port = listen_port(args.port)
+    server = FastThreadingHTTPServer((host, port), Handler)
+    print(f'Kinestrand Relay: http://{host}:{port}', flush=True)
     server.serve_forever()
 
 

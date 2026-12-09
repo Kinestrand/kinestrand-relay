@@ -15,7 +15,7 @@ Any other value, including leaving it unset, keeps today's Relay. The billing pa
 The tests start a tiny local stand-in for the Stripe API and read saved sample events from `cloud/fixtures`. They do not contact Stripe. They do not need a key.
 
 ```sh
-python -m unittest test_chat test_chat_hook test_cloud_billing
+python -m unittest test_chat test_chat_hook test_cloud_billing test_cloud_hosting test_offsite_backup
 node --test test_ui.cjs
 ```
 
