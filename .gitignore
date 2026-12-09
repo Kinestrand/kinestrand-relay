@@ -10,6 +10,7 @@ node_modules/
 .vscode/
 .idea/
 chat.sqlite3*
+cloud-billing.sqlite3*
 uploads/
 scratch/
 hook_state/

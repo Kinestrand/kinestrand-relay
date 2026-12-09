@@ -1,0 +1,24 @@
+{
+  "id": "evt_sample_invoice_paid",
+  "object": "event",
+  "type": "invoice.paid",
+  "livemode": false,
+  "created": 1796774400,
+  "data": {
+    "object": {
+      "id": "in_sample_001",
+      "object": "invoice",
+      "livemode": false,
+      "customer": "cus_sample_001",
+      "subscription": "sub_sample_001",
+      "status": "paid",
+      "amount_paid": 4500,
+      "billing_reason": "subscription_cycle",
+      "metadata": {
+        "tenant_id": "tenant_sample",
+        "plan_key": "b_solo",
+        "interval": "month"
+      }
+    }
+  }
+}

@@ -920,7 +920,9 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(image['type'], 'image/png')
         self.assertEqual(image['size'], len(self.image_bytes()))
         self.assertEqual(Path(image['local_path']).read_bytes(), self.image_bytes())
-        self.assertTrue(Path(image['local_path']).is_relative_to(self.root / 'uploads'))
+        # A temp directory can be reached by two paths. Compare the resolved ones.
+        stored = Path(image['local_path']).resolve()
+        self.assertTrue(stored.is_relative_to((self.root / 'uploads').resolve()))
         with urlopen(self.url + image['url']) as response:
             self.assertEqual(response.headers['Content-Type'], 'image/png')
             self.assertEqual(response.headers['X-Content-Type-Options'], 'nosniff')

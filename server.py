@@ -971,6 +971,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed():
             return self.reply({'error': 'Local requests only'}, 403, close=True)
+        if cloud_dispatch(self, 'GET'):
+            return
         url = urlparse(self.path)
         q = parse_qs(url.query)
         if url.path not in ('/', '/favicon.svg', '/favicon.png', '/favicon.ico') and not self.authorized(q if url.path in ('/events',) or url.path.startswith('/uploads/') else None):
@@ -1174,6 +1176,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.reply({'error': 'Local requests only'}, 403, close=True)
+        if cloud_dispatch(self, 'POST'):
+            return
         if not self.authorized():
             return self.reply({'error': 'Unauthorized'}, 401, close=True)
         path = urlparse(self.path).path
@@ -1351,10 +1355,39 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'error': 'Request timed out'}, 408, close=True)
 
 
+def cloud_mode():
+    """Relay Cloud is off unless this variable is exactly 1. Self-hosted Relay never imports it."""
+    return os.environ.get('KINESTRAND_RELAY_CLOUD', '').strip() == '1'
+
+
+def cloud_dispatch(handler, method):
+    """Serve billing routes when Cloud is on. Returns before any cloud import when it is off."""
+    if not cloud_mode():
+        return False
+    from cloud.routes import dispatch
+    return dispatch(handler, method)
+
+
+def guard_cloud_stripe_key():
+    """Refuse a non-test Stripe key before the hub listens. No key is fine."""
+    if not cloud_mode():
+        return
+    from cloud.stripe_client import StripeKeyError, assert_test_key, configured_secret_key
+    key = configured_secret_key()
+    if not key:
+        return
+    try:
+        assert_test_key(key)
+    except StripeKeyError as exc:
+        print(str(exc), flush=True)
+        raise SystemExit(1) from None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
+    guard_cloud_stripe_key()
     init_db()
     threading.Thread(target=telegram_poll_loop, daemon=True).start()
     server = FastThreadingHTTPServer(('127.0.0.1', args.port), Handler)
