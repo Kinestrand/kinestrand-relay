@@ -11,10 +11,12 @@ PAGES = Path(__file__).resolve().parent / 'pages'
 _FAMILIES = ('agents', 'credits')
 
 
-def render_picker():
+def render_picker(*, demo=False):
     catalog = load_plans()
     chrome = (PAGES / 'picker.html').read_text(encoding='utf-8')
     return Template(chrome).substitute(
+        demo_script=read_page('demo.js') if demo else '',
+        heading='Local payment simulation' if demo else 'Proposed prices',
         save_percent=str(catalog['yearly_discount_percent']),
         cards=''.join(_card(catalog, family) for family in _FAMILIES),
     )

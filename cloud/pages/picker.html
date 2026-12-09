@@ -18,7 +18,7 @@
   </nav>
 </header>
 <main>
-  <p class="kicker">Proposed prices</p>
+  <p class="kicker">$heading</p>
   <h1>Choose how to use Relay</h1>
   <p class="lead">Same rooms either way. The choice is who pays for the agents.</p>
   <div class="period" role="group" aria-label="Pay monthly or yearly">
@@ -60,6 +60,7 @@ $cards
     document.getElementById('period-month').setAttribute('aria-pressed', 'false');
     applyPeriod();
   });
+  $demo_script
   document.querySelectorAll('.card').forEach(function (card) {
     var sel = card.querySelector('select');
     if (sel) sel.addEventListener('change', function () { syncCard(card); });
