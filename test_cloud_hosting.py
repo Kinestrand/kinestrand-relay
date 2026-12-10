@@ -160,6 +160,40 @@ class PublicHostTests(unittest.TestCase):
         finally:
             opened.stop()
 
+    def test_hub_answers_while_a_reverse_lookup_would_stall(self):
+        # The stock HTTP server looks up a hostname after it binds and before
+        # it listens. A stalled lookup leaves the port taken but not open, so
+        # a client times out instead of connecting.
+        import http.server
+        import server
+
+        def stalled(name=''):
+            time.sleep(5)
+            return 'stalled.example'
+
+        httpd = None
+        thread = None
+        try:
+            started = time.monotonic()
+            with mock.patch.object(http.server.socket, 'getfqdn', stalled):
+                httpd = server.FastThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+                thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+                thread.start()
+                port = httpd.server_address[1]
+                with urlopen(f'http://127.0.0.1:{port}/api/config', timeout=2) as response:
+                    self.assertEqual(response.status, 200)
+                    body = json.loads(response.read().decode('utf-8'))
+            self.assertEqual(body['name'], 'Kinestrand Relay')
+            self.assertLess(time.monotonic() - started, 3)
+            self.assertEqual(httpd.server_name, '127.0.0.1')
+            self.assertEqual(httpd.server_port, port)
+        finally:
+            if httpd is not None:
+                httpd.shutdown()
+                if thread is not None:
+                    thread.join(timeout=3)
+                httpd.server_close()
+
     def test_port_can_come_from_the_environment(self):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))

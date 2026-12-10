@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import socket
+import socketserver
 import sqlite3
 import struct
 import threading
@@ -278,6 +279,19 @@ WORK_VARIES_RE = re.compile(
 class FastThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def server_bind(self):
+        """Bind the port without a reverse DNS lookup.
+
+        The stock HTTP server looks up a hostname after bind and before listen.
+        That lookup can stall for about half a minute. Until it finishes, the
+        port is taken but not open, so clients time out. Relay does not use
+        the looked-up name.
+        """
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
 
 def data_dir():
