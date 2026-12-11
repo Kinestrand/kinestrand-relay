@@ -112,7 +112,7 @@ With Telegram you get a message on your phone when an agent needs you, and you c
 1. Install Telegram on your phone and sign in.
 2. In Telegram, open a chat with **@BotFather** and send `/newbot`. Pick a name and a username that ends in `bot`. BotFather replies with a long token. Copy it.
 3. In Kinestrand Relay, click **Connect Telegram** in the left sidebar and paste the token.
-4. The sidebar shows a six-digit code and your new bot's username. Open that bot in Telegram and send it the code.
+4. The sidebar shows a six-digit code and your new bot's username. Open that bot in Telegram and send it the code as the whole message. The code expires after ten minutes and after five wrong guesses; the sidebar then shows a fresh one.
 5. The bot answers "Connected". Done.
 
 From then on:

@@ -329,6 +329,34 @@ class ChatTest(unittest.TestCase):
                 self.assertEqual(server.load_config()['telegram_chat_id'], '7')
                 self.assertFalse(server.telegram_disconnect()['connected'])
 
+    def test_telegram_pairing_code_expires_and_dies_after_wrong_guesses(self):
+        import server
+        from unittest.mock import patch
+
+        token = '123456:' + 'A' * 35
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, 'ROOT', Path(directory)), \
+                patch.object(server, 'registry_path', return_value=self.reg_file):
+            server.init_db()
+            cfg = Path(directory) / 'cfg.json'
+            with patch.dict(os.environ, {'KINESTRAND_RELAY_CONFIG': str(cfg)}), \
+                    patch.object(server, 'telegram_api', return_value={'username': 'demo_bot'}):
+                private = lambda text: {'message': {'chat': {'id': 9, 'type': 'private'}, 'text': text}}
+                code = server.telegram_connect(token)['pairing_code']
+                # The code must be the whole message: text that merely contains it does not pair.
+                server.telegram_pair(private('hello ' + code + ' there'), token)
+                self.assertFalse(server.telegram_status()['connected'])
+                # Enough wrong guesses retire the code, so the right one no longer works.
+                for _ in range(server.PAIRING_MISSES):
+                    server.telegram_pair(private('000000' if code != '000000' else '111111'), token)
+                server.telegram_pair(private(code), token)
+                self.assertFalse(server.telegram_status()['connected'])
+                # An expired code is replaced rather than accepted.
+                code = server.telegram_status()['pairing_code']
+                server._pairing['expires'] = time.time() - 1
+                server.telegram_pair(private(code), token)
+                self.assertFalse(server.telegram_status()['connected'])
+                server.telegram_disconnect()
+
     def test_telegram_pairing_code_comes_back_after_a_hub_restart(self):
         import server
         from unittest.mock import patch

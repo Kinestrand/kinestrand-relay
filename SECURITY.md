@@ -12,7 +12,7 @@ The browser page does not send the bearer token. On a public host, set the token
 
 ## Hardening Options
 
-1. Set `KINESTRAND_RELAY_TOKEN` (or `"token"` in `local-config.json`) to require `Authorization: Bearer <token>` on API requests and `?token=<token>` on SSE and upload links.
+1. Set `KINESTRAND_RELAY_TOKEN` (or `"token"` in `local-config.json`) to require `Authorization: Bearer <token>` on API requests and `?token=<token>` on SSE and upload links. The web page asks for the token once per browser tab and keeps it in `sessionStorage`.
 2. Set `KINESTRAND_RELAY_UPLOAD_DIRS` (or `"upload_dirs"` in `local-config.json`) to restrict `mcp_server.py` `image_paths` uploads to approved local folders.
 3. For a hosted copy, set `KINESTRAND_RELAY_DATA_DIR` to the persistent disk, keep a single process, and put the token and any backup credentials in the host's secret store. The checklist is `docs/fly-hosting.md`.
 

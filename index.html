@@ -508,6 +508,43 @@ details.agents-dd>summary{cursor:pointer;font:600 12px var(--fd);color:var(--dim
 
 <script>
 const $ = id => document.getElementById(id);
+// Access token: when the hub runs with KINESTRAND_RELAY_TOKEN, ask for it once per tab and send it with every request.
+let relayToken = '';
+try { relayToken = sessionStorage.getItem('relayToken') || ''; } catch {}
+let tokenAsk = null;
+function askToken() {
+  tokenAsk = tokenAsk || Promise.resolve().then(() => {
+    const entered = window.prompt('This Relay hub needs its access token:') || '';
+    relayToken = entered.trim();
+    try { sessionStorage.setItem('relayToken', relayToken); } catch {}
+    return relayToken;
+  }).finally(() => { tokenAsk = null; });
+  return tokenAsk;
+}
+const nativeFetch = window.fetch.bind(window);
+window.fetch = async (input, init = {}) => {
+  const target = new URL(typeof input === 'string' ? input : input.url, location.origin);
+  if (target.origin !== location.origin) return nativeFetch(input, init);
+  let sentWith = '';
+  const send = () => {
+    sentWith = relayToken;
+    const headers = new Headers(init.headers || {});
+    if (relayToken) headers.set('Authorization', 'Bearer ' + relayToken);
+    return nativeFetch(input, {...init, headers});
+  };
+  let r = await send();
+  if (r.status === 401 && target.pathname !== '/') {
+    const now = tokenAsk ? await tokenAsk : (relayToken !== sentWith ? relayToken : await askToken());
+    if (now) r = await send();
+  }
+  return r;
+};
+function withToken(href) {
+  if (!relayToken) return href;
+  const u = new URL(href, location.origin);
+  u.searchParams.set('token', relayToken);
+  return u.href;
+}
 let room = 'general', cursor = 0, stream = null, reconnectTimer = null, reconnectDelay = 300;
 let knownAgents = [], projectsList = [], activeProject = {slug: 'shared', name: 'Shared / General', paths: ''};
 let mentionItems = [], mentionIndex = 0, mentionStart = -1;
@@ -992,7 +1029,7 @@ function attachmentURL(value) {
     const url = new URL(value, location.origin);
     if (url.origin !== location.origin || url.search || url.hash ||
         !/^\/uploads\/[A-Za-z0-9_-]+\.(png|jpe?g|gif|webp)$/i.test(url.pathname)) return null;
-    return url.href;
+    return withToken(url.href);
   } catch { return null; }
 }
 
@@ -1566,7 +1603,7 @@ function listen() {
   reconnectTimer = null;
   stream?.close();
   const version = viewVersion;
-  const currentStream = new EventSource('/events?' + new URLSearchParams({room, after: cursor, agent: $('identity').value.trim() || OWNER}));
+  const currentStream = new EventSource(withToken('/events?' + new URLSearchParams({room, after: cursor, agent: $('identity').value.trim() || OWNER})));
   stream = currentStream;
   stream.onopen = () => {
     if (version !== viewVersion || currentStream !== stream) return;
@@ -2459,6 +2496,7 @@ $('tgSave').onclick = async () => {
   catch (e) { $('tgMsg').textContent = e.message; }
 };
 tgRefresh();
+fetch('/api/config').catch(() => {});  // asks for the access token up front when the hub requires one
 
 $('viewWork').onclick = () => { closeThread(); showView('work'); };
 $('viewChat').onclick = () => { closeThread(); showView('chat'); };
