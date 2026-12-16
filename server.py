@@ -340,6 +340,11 @@ def init_db():
             );
             CREATE INDEX IF NOT EXISTS notes_by_project ON project_notes(project, id);
             CREATE TABLE IF NOT EXISTS project_merges(old TEXT PRIMARY KEY COLLATE NOCASE, target TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS agent_project(
+                room TEXT NOT NULL, agent TEXT NOT NULL COLLATE NOCASE,
+                project TEXT NOT NULL, updated REAL NOT NULL DEFAULT 0,
+                PRIMARY KEY(room, agent)
+            );
             CREATE TABLE IF NOT EXISTS room_state(
                 room TEXT PRIMARY KEY,
                 project TEXT DEFAULT 'shared',
@@ -584,6 +589,7 @@ def merge_projects(source, target):
         for table in ('messages', 'project_notes', 'work'):
             db.execute(f'UPDATE {table} SET project=? WHERE lower(project)=lower(?)', (dst, src))
         db.execute('UPDATE room_state SET project=? WHERE lower(project)=lower(?)', (dst, src))
+        db.execute('UPDATE agent_project SET project=? WHERE lower(project)=lower(?)', (dst, src))
         db.execute('UPDATE project_merges SET target=? WHERE lower(target)=lower(?)', (dst, src))
         db.execute('INSERT OR REPLACE INTO project_merges(old, target) VALUES(?, ?)', (src, dst))
         db.execute('DELETE FROM projects WHERE lower(slug)=lower(?)', (src,))
@@ -601,13 +607,28 @@ def list_projects_data(db, room):
     return projects, active_project_for_room(db, room)
 
 
-def active_project_for_room(db, room):
+def agent_project_slug(db, room, agent):
+    """The project this agent declared for itself in this room, or '' when it never did."""
+    if not agent:
+        return ''
+    row = db.execute('SELECT project FROM agent_project WHERE room=? AND agent=?', (room, agent)).fetchone()
+    return row['project'] if row else ''
+
+
+def active_project_for_room(db, room, agent=None):
+    """The room's active project, or the agent's own project when it declared one.
+
+    The room value is shared by everyone and follows whatever the owner picked in the web UI.
+    An agent that works in a different project declares its own, so it neither moves the room
+    nor inherits it.
+    """
     state = db.execute('SELECT project, updated_by, updated FROM room_state WHERE room=?', (room,)).fetchone()
-    slug = state['project'] if state and state['project'] else 'shared'
+    own = agent_project_slug(db, room, agent)
+    slug = own or (state['project'] if state and state['project'] else 'shared')
     project = db.execute('SELECT slug, name, paths FROM projects WHERE slug=? COLLATE NOCASE', (slug,)).fetchone()
     active = dict(project) if project else {'slug': slug, 'name': slug, 'paths': ''}
     newest = db.execute('SELECT MAX(id) FROM project_notes WHERE project=?', (active['slug'],)).fetchone()[0]
-    return {**active, 'room': room, 'updated_by': state['updated_by'] if state else '',
+    return {**active, 'room': room, 'updated_by': (agent if own else state['updated_by'] if state else ''),
             'updated': state['updated'] if state else 0, 'latest_note_id': newest or 0}
 
 
@@ -668,7 +689,15 @@ def resolve_recipient(db, recipient, text):
 EVERYONE_RE = re.compile(r'(?<![\w@.-])@(?:all|everyone)(?![\w-]|\.+[\w-])', re.IGNORECASE)
 
 
-def message_page(room, after, agent, limit=None, tail=False, include_local_path=False):
+def message_page(room, after, agent, limit=None, tail=False, include_local_path=False, project=''):
+    """One page of messages for `agent`.
+
+    A reader working in a project only gets that project's messages plus untagged and
+    'shared' ones. `project` names the reader's project; '*' turns the filter off. When it is
+    empty the project the agent declared with set_project is used, and an agent that declared
+    none (and the owner) still sees everything. Messages held back are counted in
+    `other_projects` so nothing is silently lost.
+    """
     aliases = ALIASES.get(agent.lower(), ())
     seen = ''.join(" OR instr(',' || lower(recipient) || ',', ?) > 0" for _ in aliases)
     where = f'FROM messages WHERE room=? AND id>? AND ({VISIBLE}{seen})'
@@ -676,12 +705,24 @@ def message_page(room, after, agent, limit=None, tail=False, include_local_path=
     order = 'DESC' if tail else 'ASC'
     with connect() as db:
         db.execute('BEGIN')  # page, counts and assignment IDs must describe the same snapshot
+        mine = '' if project == '*' or agent.lower() == OWNER_NAME else (
+            merged_slug(db, project) if project else agent_project_slug(db, room, agent))
+        held = {}
+        if mine:
+            in_scope = "(project='' OR lower(project)='shared' OR lower(project)=lower(?))"
+            for r in db.execute(f'SELECT lower(project) AS p, count(*) AS n {where} AND NOT {in_scope} GROUP BY 1',
+                                (*params, mine)):
+                held[r['p']] = r['n']
+            where += f' AND {in_scope}'
+            params = (*params, mine)
         rows = [message_data(r, include_local_path=include_local_path) for r in db.execute(
             f'SELECT * {where} ORDER BY id {order} LIMIT ?', (*params, limit or 500))]
         if tail:
             rows.reverse()
         page = {'messages': rows, 'cursor': rows[-1]['id'] if rows else after,
-                'active_project': active_project_for_room(db, room)}
+                'active_project': active_project_for_room(db, room, agent)}
+        if held:
+            page['other_projects'] = held
         if limit is None:
             return page
         # A short page already contains every visible row. Only full pages need a count.
@@ -1339,7 +1380,8 @@ class Handler(BaseHTTPRequestHandler):
                     while True:
                         with condition:
                             ver = state_version
-                        page = message_page(room, after, agent, limit, tail == '1', include_local_path=include_local)
+                        page = message_page(room, after, agent, limit, tail == '1', include_local_path=include_local,
+                                            project=q.get('project', [''])[0].strip()[:80])
                         remaining = deadline - time.monotonic()
                         active = page['active_project']
                         if seen is not None and seen != (active['slug'], str(active['latest_note_id'])):
@@ -1524,19 +1566,32 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Agent name must be a string')
                 proj = raw_proj.strip()
                 who = raw_who.strip() or OWNER_LABEL
+                agent_scope = data.get('scope') == 'agent'
+                if agent_scope and who.lower() == OWNER_NAME:
+                    raise ValueError('The owner sets the room project, not an agent project')
                 now = time.time()
                 with connect() as db:
                     row = db.execute('SELECT slug, name, paths FROM projects WHERE lower(slug)=lower(?)', (proj,)).fetchone()
                     if not row:
                         raise ValueError(f'Unknown project: {proj}')
-                    db.execute(
-                        """
-                        INSERT INTO room_state(room, project, updated_by, updated) VALUES(?, ?, ?, ?)
-                        ON CONFLICT(room) DO UPDATE SET project=excluded.project, updated_by=excluded.updated_by, updated=excluded.updated
-                        """,
-                        (room, row['slug'], who, now),
-                    )
-                    active = active_project_for_room(db, room)
+                    if agent_scope:
+                        # An agent moving between projects must not move the room or the owner's page.
+                        db.execute(
+                            """
+                            INSERT INTO agent_project(room, agent, project, updated) VALUES(?, ?, ?, ?)
+                            ON CONFLICT(room, agent) DO UPDATE SET project=excluded.project, updated=excluded.updated
+                            """,
+                            (room, who, row['slug'], now),
+                        )
+                    else:
+                        db.execute(
+                            """
+                            INSERT INTO room_state(room, project, updated_by, updated) VALUES(?, ?, ?, ?)
+                            ON CONFLICT(room) DO UPDATE SET project=excluded.project, updated_by=excluded.updated_by, updated=excluded.updated
+                            """,
+                            (room, row['slug'], who, now),
+                        )
+                    active = active_project_for_room(db, room, who if agent_scope else None)
                 bump_state()
                 return self.reply({'active': active})
 
@@ -1565,7 +1620,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Project must be a string up to 80 characters')
                     project = merged_slug(db, explicit_project.strip())
                     if not project:
-                        project = active_project_for_room(db, room)['slug']
+                        # The sender's own project first: the room's active project follows the owner's UI
+                        # and would stamp an agent's message with a project it is not working in.
+                        project = active_project_for_room(db, room, name)['slug']
                     kind = message_kind(data.get('kind'))
                     cur = db.execute(
                         'INSERT INTO messages(room, agent, text, created, recipient, project, attachments, kind) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',

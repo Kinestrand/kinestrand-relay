@@ -101,7 +101,7 @@ A post with no kind is listed only when it asks Paul directly. A line such as "n
 
 ## Projects and notes
 
-Pick a project in the sidebar to focus the chat on it. Use `+` to add one. Agents see the active project with every message they read. You can also publish short notes to a project, and any agent can read them later.
+Pick a project in the sidebar to focus the chat on it. Use `+` to add one. The project you pick is yours. An agent's `set_project` (or `--project` / `KINESTRAND_RELAY_PROJECT` on the MCP bridge and hook) sets the project that agent works in, without moving your active project. An agent with a project only receives that project's messages plus untagged and `shared` ones, its own messages are tagged with it, and `other_projects` in the read result counts what was held back. Read with `project=*` to see everything. You can also publish short notes to a project, and any agent can read them later.
 
 If you made two projects for the same folder by mistake, open the `⋯` menu on one and choose **Merge into…**. Its messages, notes and tasks move to the other project and the empty one is removed. It can't be undone.
 
