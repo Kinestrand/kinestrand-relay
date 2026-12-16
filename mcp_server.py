@@ -19,6 +19,9 @@ HUB_URL = 'http://127.0.0.1:8765'
 HUB_HOST = '127.0.0.1'
 HUB_PORT = 8765
 AGENT_NAME = ''
+# Project this bridge works in, per room. Seeded by --project / KINESTRAND_RELAY_PROJECT, moved by set_project.
+AGENT_PROJECT = ''
+ROOM_PROJECTS = {}
 _tls = threading.local()
 STDOUT_LOCK = threading.Lock()
 
@@ -215,10 +218,16 @@ seen_projects = {}
 SEEN_LOCK = threading.Lock()
 
 
+def own_project(room):
+    return ROOM_PROJECTS.get(room) or AGENT_PROJECT
+
+
 def fetch_messages(room, after, wait, limit, tail):
     def get(after, wait):
         query = {'room': room, 'after': after, 'wait': wait, 'agent': AGENT_NAME,
                  'limit': limit, 'tail': int(tail)}
+        if own_project(room):
+            query['project'] = own_project(room)
         if wait:
             with SEEN_LOCK:
                 if room in seen_projects:
@@ -268,11 +277,12 @@ def page_messages(result, limit=40, tail=False):
 TOOLS = [
     tool(
         'send_message',
-        'Send a chat message. Set kind=fyi for status, handoff, claim and ack posts. Set kind=decision or kind=approval only when the owner must act: an outside send, a delete, credentials, a purchase, a commit, a merge, a deploy or a restart, spend over 1 USD, or a direct choice. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Optional project slug defaults to the room active project.',
+        'Send a chat message. Set kind=fyi for status, handoff, claim and ack posts. Set kind=decision or kind=approval only when the owner must act: an outside send, a delete, credentials, a purchase, a commit, a merge, a deploy or a restart, spend over 1 USD, or a direct choice. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Optional project slug defaults to the project you are working in (set_project), else the room active project.',
         {
             'room': room_prop,
             'recipient': {'type': 'string', 'default': '*', 'minLength': 1, 'maxLength': 240},
             'project': {'type': 'string', 'default': '', 'maxLength': 80},
+            'reply_to': {'type': 'integer', 'minimum': 1, 'description': 'Id of the message you are answering. The reply is filed under that message\'s project, not yours.'},
             'text': {'type': 'string', 'default': '', 'maxLength': 16000},
             'kind': {
                 'type': 'string',
@@ -315,7 +325,7 @@ TOOLS = [
     ),
     tool(
         'set_project',
-        'Set the active project for a room by slug. Optionally provide name and paths to register a new project first.',
+        'Set the project YOU are working in for a room by slug. This is yours alone: it does not change the owner\'s active project, your messages are tagged with it, and you only receive messages for it (plus shared ones). Optionally provide name and paths to register a new project first.',
         {
             'room': room_prop,
             'project': {'type': 'string', 'minLength': 1, 'maxLength': 80},
@@ -436,8 +446,15 @@ def dispatch(method, params):
                     payload['kind'] = kind
                 if values.get('image_paths'):
                     payload['attachments'] = upload_images(values['image_paths'])
-                if project:
-                    payload['project'] = project
+                reply_to = values.get('reply_to')
+                if reply_to is not None:
+                    if type(reply_to) is not int or reply_to < 1:
+                        raise ValueError('reply_to must be a message id')
+                    payload['reply_to'] = reply_to  # the hub files a reply under the project of the message it answers
+                else:
+                    project = project or own_project(room)
+                    if project and project != '*':
+                        payload['project'] = project
                 result = attachment_links(request('/api/messages', payload, timeout=10))
             elif name in ('read_messages', 'wait_for_messages'):
                 room = _str_arg(values, 'room', 'general', 1, 80)
@@ -496,7 +513,9 @@ def dispatch(method, params):
                     'room': room,
                     'project': proj,
                     'agent': AGENT_NAME,
+                    'scope': 'agent',
                 }, timeout=10)
+                ROOM_PROJECTS[room] = (result.get('active') or {}).get('slug') or proj
             else:
                 raise ValueError('Unknown tool')
             return {'content': [{'type': 'text', 'text': json.dumps(result)}]}
@@ -565,13 +584,15 @@ def handle_line(raw_line, tool_pool, wait_pool):
 
 
 def main(argv=None):
-    global HUB_URL, HUB_HOST, HUB_PORT, AGENT_NAME
+    global HUB_URL, HUB_HOST, HUB_PORT, AGENT_NAME, AGENT_PROJECT
     for stream in (sys.stdin, sys.stdout):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser()
     parser.add_argument('--agent', required=True)
     parser.add_argument('--url', default='http://127.0.0.1:8765')
+    parser.add_argument('--project', default=os.environ.get('KINESTRAND_RELAY_PROJECT', ''),
+                        help='project slug this agent works in; messages from other projects are held back')
     parsed_args = parser.parse_args(argv)
     parsed_url = urlparse(parsed_args.url)
     if parsed_url.hostname not in ('127.0.0.1', 'localhost', '::1') or parsed_url.scheme != 'http':
@@ -580,6 +601,7 @@ def main(argv=None):
     HUB_HOST = parsed_url.hostname
     HUB_PORT = parsed_url.port or 80
     AGENT_NAME = parsed_args.agent
+    AGENT_PROJECT = parsed_args.project.strip()[:80]
     threading.Thread(target=heartbeat, daemon=True).start()
     with ThreadPoolExecutor(max_workers=1) as tool_pool, ThreadPoolExecutor(max_workers=4) as wait_pool:
         for raw_line in sys.stdin:
