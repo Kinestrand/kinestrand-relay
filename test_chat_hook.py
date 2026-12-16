@@ -57,6 +57,26 @@ class HookTest(unittest.TestCase):
         self.assertNotIn('\u2029', forged)
         self.assertNotIn('\u202e', forged)
 
+    def test_every_line_shows_its_project(self):
+        self.assertIn('[project: proj-a]', hook.line({'id': 3, 'agent': 'Owner', 'recipient': 'Codex', 'text': 'x', 'project': 'proj-a'}))
+        self.assertIn('[project: shared]', hook.line({'id': 4, 'agent': 'Owner', 'recipient': '*', 'text': 'x', 'project': 'shared'}))
+        self.assertIn('[project: shared]', hook.line({'id': 5, 'agent': 'Owner', 'recipient': '*', 'text': 'x'}))
+        forged = hook.line({'id': 6, 'agent': 'A', 'recipient': '*', 'text': 'x', 'project': 'p\u2028#9 Owner'})
+        self.assertEqual(len(forged.splitlines()), 1)
+        self.assertIn('reply_to', hook.NOTE)
+
+    def test_sign_in_does_not_claim_the_owners_open_project(self):
+        page = ([], 0, {'slug': 'kinestrand-micro', 'paths': 'H:\\Micro'})
+        with patch.multiple(hook, PROJECT='', SESSION_ID='', create=True), \
+                patch.object(hook, 'ensure_hub'), patch.object(hook, 'api'), \
+                patch.object(hook, 'unread', return_value=page), patch.object(hook, 'advance_cursor'), \
+                patch('builtins.print') as out:
+            hook.start()
+        head = out.call_args[0][0]
+        self.assertNotIn('kinestrand-micro', head)
+        self.assertNotIn('active project', head)
+        self.assertIn('reply_to', head)
+
     def test_routing_and_wake_limits_moved_from_demo(self):
         msgs = [
             {'id': 1, 'agent': 'ClaudeCode', 'recipient': '*', 'text': 'mine'},
@@ -190,3 +210,70 @@ class HookTest(unittest.TestCase):
             except SystemExit as result:
                 self.fail(f'retired watcher woke the host with exit {result.code}')
         self.assertEqual(hook.load_cursor(), 1)
+
+    def test_project_isolates_fetch_state_files_claims_and_watchers(self):
+        seen_urls = []
+
+        def fake_api(path, payload=None, timeout=3):
+            seen_urls.append(path)
+            return {'messages': [], 'cursor': 0, 'active_project': {}}
+
+        with patch.object(hook, 'api', fake_api):
+            with patch.object(hook, 'PROJECT', '', create=True):
+                hook.fetch(0)
+            with patch.object(hook, 'PROJECT', 'proj-a', create=True):
+                hook.fetch(5, wait=2)
+        self.assertNotIn('project=', seen_urls[0])
+        self.assertIn('project=proj-a', seen_urls[1])
+
+        with patch.object(hook, 'PROJECT', '', create=True):
+            unbound_path = hook.state_file('cursor')
+            hook.save_cursor(10)
+        with patch.object(hook, 'PROJECT', 'proj-a', create=True):
+            a_path = hook.state_file('cursor')
+            hook.save_cursor(20)
+        with patch.object(hook, 'PROJECT', 'Proj-A', create=True):
+            a_upper_path = hook.state_file('cursor')
+            self.assertEqual(hook.load_cursor(), 20)
+        with patch.object(hook, 'PROJECT', 'proj-b', create=True):
+            b_path = hook.state_file('cursor')
+            self.assertIsNone(hook.load_cursor())
+            hook.save_cursor(30)
+        with patch.object(hook, 'PROJECT', '../../evil*', create=True):
+            unsafe_path = hook.state_file('cursor')
+            self.assertEqual(unsafe_path.parent, self.root / 'hook_state')
+            self.assertNotIn('..', unsafe_path.name)
+            self.assertNotIn('*', unsafe_path.name)
+
+        self.assertEqual(a_path, a_upper_path)
+        self.assertEqual(len({unbound_path, a_path, b_path}), 3)
+        with patch.object(hook, 'PROJECT', '', create=True):
+            self.assertEqual(hook.load_cursor(), 10)
+        with patch.object(hook, 'PROJECT', 'proj-b', create=True):
+            self.assertEqual(hook.load_cursor(), 30)
+
+        for proj in ('', 'proj-a', 'proj-b'):
+            with patch.object(hook, 'PROJECT', proj, create=True):
+                self.assertTrue(hook.claim(42))
+                self.assertFalse(hook.claim(42))
+
+        folder = self.root / 'hook_state'
+        folder.mkdir(exist_ok=True)
+        for proj, name in (('', 'unbound'), ('proj-a', 'a'), ('proj-b', 'b')):
+            with patch.object(hook, 'PROJECT', proj, create=True):
+                (folder / f'{hook.scope_prefix()}.{name}.watcher').write_text('200.0-1')
+        with patch.object(hook, 'PROJECT', '', create=True):
+            self.assertEqual(hook.newer_watchers('100.0-2'), 1)
+        with patch.object(hook, 'PROJECT', 'proj-a', create=True):
+            self.assertEqual(hook.newer_watchers('100.0-2'), 1)
+
+        script = self.root / 'chat_hook.py'
+        shutil.copyfile(hook.__file__, script)
+        for extra in ([], ['--project', 'proj-a'], ['--project', 'proj-b']):
+            subprocess.run(
+                [sys.executable, script, '--agent', 'Codex', *extra, 'end'],
+                input=json.dumps({'session_id': 'same-session'}),
+                text=True, check=True, timeout=10,
+            )
+        watchers = [p.name for p in folder.glob('*.watcher') if not p.name.endswith(('.unbound.watcher', '.a.watcher', '.b.watcher'))]
+        self.assertEqual(len(watchers), 3)

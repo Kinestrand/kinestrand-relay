@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Kinestrand LLC. Licensed under the GNU AGPL v3.0 with the Commons Clause License Condition v1.0. See LICENSE.
 # SPDX-License-Identifier: LicenseRef-AGPL-3.0-with-Commons-Clause
-"""Local multi-agent chat hub. Python standard library only."""
+"""Local multi-agent chat hub. Optional pypdf for reading attached documents."""
 import argparse
 import base64
 import binascii
@@ -14,6 +14,8 @@ import secrets
 import socket
 import sqlite3
 import struct
+import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -248,8 +250,8 @@ def telegram_poll_loop():
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_UPLOAD_BODY = 12 * 1024 * 1024
-UPLOAD_ID = re.compile(r'^[0-9a-f]{32}\.(?:png|jpg|gif|webp)$')
-IMAGE_EXTENSIONS = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp'}
+UPLOAD_ID = re.compile(r'^[0-9a-f]{32}\.(?:png|jpg|gif|webp|pdf)$')
+IMAGE_EXTENSIONS = {'application/pdf': '.pdf', 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp'}
 MENTION_RE = re.compile(r'(?<![A-Za-z0-9_.-])@([A-Za-z0-9_.-]{1,80})(?![A-Za-z0-9_.-/(])')
 condition = threading.Condition()
 state_version = 0
@@ -440,21 +442,71 @@ def message_data(row, include_local_path=False):
     return item
 
 
+
+PDF_SLOTS = threading.BoundedSemaphore(2)
+PDF_READER = r'''
+import io, json, sys
+from pypdf import PdfReader
+doc = PdfReader(io.BytesIO(sys.stdin.buffer.read()))
+page, offset = map(int, sys.argv[1:])
+if doc.is_encrypted and not doc.decrypt(''):
+    print(json.dumps({'error': 'Password protected PDF. Open the original file.'}))
+elif not 1 <= page <= len(doc.pages):
+    print(json.dumps({'error': 'Page outside the document.'}))
+else:
+    text = doc.pages[page - 1].extract_text() or ''
+    end = offset + 16000
+    result = dict(page=page, pages=len(doc.pages), text=text[offset:end],
+                  next_offset=end if end < len(text) else None)
+    if not text.strip():
+        result['notice'] = 'No selectable text on this page. Open the original PDF to view it.'
+    print(json.dumps(result))
+'''
+
+
+def read_pdf_page(path, query):
+    try:
+        page = int(query.get('page', ['1'])[0])
+        offset = int(query.get('offset', ['0'])[0])
+        if page < 1 or offset < 0:
+            raise ValueError
+    except ValueError:
+        return {'error': 'Use a positive page number and nonnegative offset.'}, 400
+    if importlib.util.find_spec('pypdf') is None:
+        return {'error': 'PDF text extraction requires pypdf on the hub. Open the original PDF.'}, 503
+    if not PDF_SLOTS.acquire(blocking=False):
+        return {'error': 'PDF readers busy. Try again shortly.'}, 503
+    try:
+        proc = subprocess.run([sys.executable, '-B', '-c', PDF_READER, str(page), str(offset)],
+                              input=path.read_bytes(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=15, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        result = json.loads(proc.stdout)
+        return result, 422 if 'error' in result else 200
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {'error': 'Could not extract this page. Open the original PDF.'}, 422
+    finally:
+        PDF_SLOTS.release()
+
+
 def save_upload(data, include_local_path=False):
     name, mime, encoded = data.get('name'), data.get('type'), data.get('data')
     if not isinstance(name, str) or not name.strip() or len(name) > 240:
-        raise ValueError('Image name required, up to 240 characters')
+        raise ValueError('File name required, up to 240 characters')
     if mime not in IMAGE_EXTENSIONS or not isinstance(encoded, str):
-        raise ValueError('PNG, JPEG, GIF or WebP image required')
+        raise ValueError('PNG, JPEG, GIF, WebP or PDF required')
     if len(encoded) > ((MAX_IMAGE_BYTES + 2) // 3) * 4:
-        raise ValueError('Image must be 8 MB or smaller')
+        raise ValueError('File must be 8 MB or smaller')
     try:
         raw = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error) as exc:
-        raise ValueError('Invalid image encoding') from exc
+        raise ValueError('Invalid attachment encoding') from exc
     if not raw or len(raw) > MAX_IMAGE_BYTES:
-        raise ValueError('Image must be between 1 byte and 8 MB')
-    if not image_matches(raw, mime):
+        raise ValueError('File must be between 1 byte and 8 MB')
+    if mime == 'application/pdf':
+        if not (re.match(rb'%PDF-[12]\.\d[\r\n \t]', raw) and raw.rstrip().endswith(b'%%EOF')
+                and b'startxref' in raw[-2048:]):
+            raise ValueError('Invalid or incomplete PDF')
+    elif not image_matches(raw, mime):
         raise ValueError('Image contents do not match its type')
     name = name.replace('\\', '/').rsplit('/', 1)[-1]
     name = ''.join(c for c in name if ord(c) >= 32 and ord(c) != 127).strip()[:160] or 'image'
@@ -598,6 +650,15 @@ def list_projects_data(db, room):
             'SELECT slug, name, paths, updated FROM projects ORDER BY CASE WHEN slug="shared" THEN 0 ELSE 1 END, lower(name)'
         )
     ]
+    # A project can already be in several rooms. Prefer this room, then its last active room.
+    rooms = {}
+    for row in db.execute('SELECT project, room FROM room_state ORDER BY updated DESC, room'):
+        rooms.setdefault(row['project'].lower(), row['room'])
+        if row['room'] == room:
+            rooms[row['project'].lower()] = room
+    for project in projects:
+        slug = project['slug'].lower()
+        project['room'] = 'general' if slug == 'shared' else rooms.get(slug, 'general')
     return projects, active_project_for_room(db, room)
 
 
@@ -666,9 +727,51 @@ def resolve_recipient(db, recipient, text):
 
 
 EVERYONE_RE = re.compile(r'(?<![\w@.-])@(?:all|everyone)(?![\w-]|\.+[\w-])', re.IGNORECASE)
+# A message number cited in text, like "Re #1234". W-12 work tags and #channel words do not match.
+CITED_ID_RE = re.compile(r'(?<![\w#/&-])#(\d{1,9})(?![\w])')
+PROJECT_REQUIRED = ('Project required: pass project=<slug> for a new topic, or reply_to=<message id> '
+                    'so the reply lands in the project of the message it answers.')
 
 
-def message_page(room, after, agent, limit=None, tail=False, include_local_path=False):
+def project_exists(db, slug):
+    """A registered project, or an older slug that already holds messages (kept so live lanes keep working)."""
+    return bool(db.execute('SELECT 1 FROM projects WHERE slug=? COLLATE NOCASE', (slug,)).fetchone()
+                or db.execute('SELECT 1 FROM messages WHERE lower(project)=lower(?) LIMIT 1', (slug,)).fetchone())
+
+
+def message_project(db, room, sender, text, explicit, reply_to):
+    """Pick the project a new message belongs to.
+
+    1. reply_to names the message being answered: its project wins, even over an explicit project.
+    2. Otherwise the project the sender named.
+    3. Otherwise the first #id cited in the text, when that message is in this room.
+    4. Otherwise, only for the owner, the room's active project (the one open in the web page).
+    An agent post with none of these is refused, so it can never inherit someone else's project.
+    """
+    if reply_to not in (None, ''):
+        if isinstance(reply_to, bool) or not (isinstance(reply_to, int) or (isinstance(reply_to, str) and reply_to.strip().isdigit())):
+            raise ValueError('reply_to must be a message id number')
+        row = db.execute('SELECT project FROM messages WHERE id=? AND room=?', (int(reply_to), room)).fetchone()
+        if not row:
+            raise ValueError(f'reply_to message #{int(reply_to)} was not found in this room')
+        if row['project']:
+            return merged_slug(db, row['project'])
+    explicit = merged_slug(db, (explicit or '').strip())
+    if explicit:
+        if not project_exists(db, explicit):
+            raise ValueError(f'Unknown project: {explicit}. Use a registered project slug (GET /api/projects).')
+        return explicit
+    for match in CITED_ID_RE.finditer(text or ''):
+        row = db.execute('SELECT project FROM messages WHERE id=? AND room=?', (int(match.group(1)), room)).fetchone()
+        if row and row['project']:
+            return merged_slug(db, row['project'])
+        break  # only the first cited id counts
+    if sender.lower() == OWNER_NAME:
+        return active_project_for_room(db, room)['slug']
+    raise ValueError(PROJECT_REQUIRED)
+
+
+def message_page(room, after, agent, limit=None, tail=False, include_local_path=False, project=''):
     aliases = ALIASES.get(agent.lower(), ())
     seen = ''.join(" OR instr(',' || lower(recipient) || ',', ?) > 0" for _ in aliases)
     where = f'FROM messages WHERE room=? AND id>? AND ({VISIBLE}{seen})'
@@ -676,6 +779,10 @@ def message_page(room, after, agent, limit=None, tail=False, include_local_path=
     order = 'DESC' if tail else 'ASC'
     with connect() as db:
         db.execute('BEGIN')  # page, counts and assignment IDs must describe the same snapshot
+        filter_project = merged_slug(db, (project or '').strip())
+        if filter_project:
+            where += ' AND lower(project)=lower(?)'
+            params = (*params, filter_project)
         rows = [message_data(r, include_local_path=include_local_path) for r in db.execute(
             f'SELECT * {where} ORDER BY id {order} LIMIT ?', (*params, limit or 500))]
         if tail:
@@ -702,8 +809,8 @@ def message_page(room, after, agent, limit=None, tail=False, include_local_path=
         return page
 
 
-def messages(room, after, agent, include_local_path=False):
-    page = message_page(room, after, agent, include_local_path=include_local_path)
+def messages(room, after, agent, include_local_path=False, project=''):
+    page = message_page(room, after, agent, include_local_path=include_local_path, project=project)
     return page['messages'], page['active_project']
 
 
@@ -1290,6 +1397,9 @@ class Handler(BaseHTTPRequestHandler):
                 target = uploads_dir() / ident
                 if upload is None or not target.is_file():
                     return self.reply({'error': 'Not found'}, 404)
+                if ident.endswith('.pdf') and 'page' in q:
+                    result, status = read_pdf_page(target, q)
+                    return self.reply(result, status)
                 body = target.read_bytes()
                 self.send_response(200)
                 self.send_header('Content-Type', upload['type'])
@@ -1323,6 +1433,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError
                 except ValueError:
                     return self.reply({'error': 'Invalid limit or tail'}, 400)
+                project = q.get('project', [''])[0].strip()
+                if len(project) > 80:
+                    return self.reply({'error': 'Project must be a string up to 80 characters'}, 400)
                 include_local = self.wants_local_paths()
                 acquired = False
                 if wait > 0:
@@ -1333,20 +1446,38 @@ class Handler(BaseHTTPRequestHandler):
                     if wait > 0:
                         with contextlib.suppress(OSError):
                             self.connection.settimeout(max(15.0, wait + 10.0))
+                    filter_project = ''
+                    if project and wait > 0:
+                        with connect() as db:
+                            filter_project = merged_slug(db, project)
                     deadline = time.monotonic() + wait
                     seen = (q['seen_project'][0], q['seen_note'][0]) if 'seen_project' in q and 'seen_note' in q else None
                     initial_project = None
+                    initial_note = None
                     while True:
                         with condition:
                             ver = state_version
-                        page = message_page(room, after, agent, limit, tail == '1', include_local_path=include_local)
+                        page = message_page(room, after, agent, limit, tail == '1',
+                                            include_local_path=include_local, project=project)
                         remaining = deadline - time.monotonic()
                         active = page['active_project']
-                        if seen is not None and seen != (active['slug'], str(active['latest_note_id'])):
+                        if page['messages'] or remaining <= 0:
                             break
-                        if page['messages'] or remaining <= 0 or (initial_project is not None and active != initial_project):
-                            break
-                        initial_project = active
+                        if not project:
+                            if seen is not None and seen != (active['slug'], str(active['latest_note_id'])):
+                                break
+                            if initial_project is not None and active != initial_project:
+                                break
+                            initial_project = active
+                        else:
+                            if active['slug'].lower() == filter_project.lower():
+                                if (seen is not None and seen[0].lower() == active['slug'].lower()
+                                        and seen[1] != str(active['latest_note_id'])):
+                                    break
+                                if initial_note is not None and active['latest_note_id'] != initial_note:
+                                    break
+                                if initial_note is None:
+                                    initial_note = active['latest_note_id']
                         with condition:
                             if state_version == ver:
                                 condition.wait(remaining)
@@ -1563,9 +1694,7 @@ class Handler(BaseHTTPRequestHandler):
                         explicit_project = ''
                     if not isinstance(explicit_project, str) or len(explicit_project) > 80:
                         raise ValueError('Project must be a string up to 80 characters')
-                    project = merged_slug(db, explicit_project.strip())
-                    if not project:
-                        project = active_project_for_room(db, room)['slug']
+                    project = message_project(db, room, name, text, explicit_project, data.get('reply_to'))
                     kind = message_kind(data.get('kind'))
                     cur = db.execute(
                         'INSERT INTO messages(room, agent, text, created, recipient, project, attachments, kind) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',

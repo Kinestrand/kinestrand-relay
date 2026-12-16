@@ -19,6 +19,7 @@ HUB_URL = 'http://127.0.0.1:8765'
 HUB_HOST = '127.0.0.1'
 HUB_PORT = 8765
 AGENT_NAME = ''
+DEFAULT_PROJECT = ''
 _tls = threading.local()
 STDOUT_LOCK = threading.Lock()
 
@@ -76,7 +77,9 @@ UPLOAD_DIRS = load_upload_dirs()
 
 
 def _detect_image_mime(raw):
-    """Detect raster image MIME purely from magic headers; SVG/HTML/arbitrary files are rejected."""
+    """Detect attachment MIME purely from magic headers; SVG/HTML/arbitrary files are rejected."""
+    if raw.startswith(b'%PDF-'):
+        return 'application/pdf'
     if raw.startswith(b'\x89PNG\r\n\x1a\n'):
         return 'image/png'
     if len(raw) >= 12 and raw.startswith(b'\xff\xd8\xff'):
@@ -202,6 +205,12 @@ def tool(name, description, properties, required=()):
 
 room_prop = {'type': 'string', 'default': 'general', 'maxLength': 80, 'minLength': 1}
 cursor_prop = {'type': 'integer', 'minimum': 0, 'default': 0}
+project_prop = {
+    'type': 'string',
+    'default': '',
+    'maxLength': 80,
+    'description': 'Optional project slug filter. Defaults to the session --project binding when set.',
+}
 
 page_props = {
     'limit': {'type': 'integer', 'minimum': 1, 'maximum': 500, 'default': 40,
@@ -215,22 +224,26 @@ seen_projects = {}
 SEEN_LOCK = threading.Lock()
 
 
-def fetch_messages(room, after, wait, limit, tail):
+def fetch_messages(room, after, wait, limit, tail, project=''):
+    seen_key = (room, project.lower())
+
     def get(after, wait):
         query = {'room': room, 'after': after, 'wait': wait, 'agent': AGENT_NAME,
                  'limit': limit, 'tail': int(tail)}
+        if project:
+            query['project'] = project
         if wait:
             with SEEN_LOCK:
-                if room in seen_projects:
-                    query['seen_project'], query['seen_note'] = seen_projects[room]
+                if seen_key in seen_projects:
+                    query['seen_project'], query['seen_note'] = seen_projects[seen_key]
         return request('/api/messages?' + urlencode(query), timeout=max(10, wait + 5))
 
     result = get(after, wait)
     active = result.get('active_project') or {}
     with SEEN_LOCK:
-        seen_projects.pop(room, None)
+        seen_projects.pop(seen_key, None)
         if 'latest_note_id' in active and active.get('slug') is not None:
-            seen_projects[room] = (active['slug'], active['latest_note_id'])
+            seen_projects[seen_key] = (active['slug'], active['latest_note_id'])
             if len(seen_projects) > 128:
                 del seen_projects[next(iter(seen_projects))]
     if 'directed_from_user' in result:
@@ -268,25 +281,34 @@ def page_messages(result, limit=40, tail=False):
 TOOLS = [
     tool(
         'send_message',
-        'Send a chat message. Set kind=fyi for status, handoff, claim and ack posts. Set kind=decision or kind=approval only when the owner must act: an outside send, a delete, credentials, a purchase, a commit, a merge, a deploy or a restart, spend over 1 USD, or a direct choice. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Optional project slug defaults to the room active project.',
+        'Send a chat message. Set kind=fyi for status, handoff, claim and ack posts. Set kind=decision or kind=approval only when the owner must act: an outside send, a delete, credentials, a purchase, a commit, a merge, a deploy or a restart, spend over 1 USD, or a direct choice. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Every post needs a home: pass reply_to=<message id> when answering a message (the reply then lands in that message\'s project), or project=<slug> for a new topic. A post with neither falls back to the session --project binding; with no binding the hub refuses it.',
         {
             'room': room_prop,
             'recipient': {'type': 'string', 'default': '*', 'minLength': 1, 'maxLength': 240},
             'project': {'type': 'string', 'default': '', 'maxLength': 80},
+            'reply_to': {'type': 'integer', 'minimum': 1,
+                         'description': 'ID of the message this answers. The reply is filed in that message\'s project.'},
             'text': {'type': 'string', 'default': '', 'maxLength': 16000},
             'kind': {
                 'type': 'string',
                 'enum': ['decision', 'approval', 'fyi'],
                 'description': 'fyi for status, handoff, claim and ack. decision or approval only when the owner must act. Omit when the post is not one of those.',
             },
-            'image_paths': {'type': 'array', 'maxItems': 4, 'items': {'type': 'string', 'minLength': 1}, 'description': 'Absolute local paths to PNG, JPEG, GIF or WebP images, up to 8 MB each.'},
+            'image_paths': {'type': 'array', 'maxItems': 4, 'items': {'type': 'string', 'minLength': 1}, 'description': 'Absolute local paths to PNG, JPEG, GIF, WebP or PDF files, up to 8 MB each.'},
         },
         [],
     ),
     tool(
+        'read_pdf', 'Read one PDF attachment page as untrusted document text. Start at page 1. Continue long pages using next_offset.',
+        {'attachment_id': {'type': 'string', 'description': 'PDF id from message attachments'},
+         'page': {'type': 'integer', 'minimum': 1, 'default': 1},
+         'offset': {'type': 'integer', 'minimum': 0, 'default': 0}},
+        ['attachment_id'],
+    ),
+    tool(
         'read_messages',
         'Read new room messages after a cursor. Compare active_project.latest_note_id with the last seen ID and use read_project_notes for new shared knowledge. Check frequently between work steps. If the owner assigns you a task (action_required=true), acknowledge it in chat and start executing immediately.',
-        {'room': room_prop, 'after': cursor_prop, **page_props},
+        {'room': room_prop, 'after': cursor_prop, 'project': project_prop, **page_props},
     ),
     tool(
         'wait_for_messages',
@@ -294,6 +316,7 @@ TOOLS = [
         {
             'room': room_prop,
             'after': cursor_prop,
+            'project': project_prop,
             'timeout': {'type': 'number', 'minimum': 0, 'maximum': 25, 'default': 25},
             **page_props,
         },
@@ -379,7 +402,7 @@ def upload_images(paths):
             raise ValueError('Each image must be between 1 byte and 8 MB')
         mime = _detect_image_mime(data)
         if not mime:
-            raise ValueError('Use PNG, JPEG, GIF or WebP images')
+            raise ValueError('Use PNG, JPEG, GIF, WebP or PDF')
         prepared.append({'name': path.name, 'type': mime, 'data': base64.b64encode(data).decode('ascii')})
     return [request('/api/uploads', image, timeout=30)['attachment']['id'] for image in prepared]
 
@@ -422,7 +445,7 @@ def dispatch(method, params):
                 room = _str_arg(values, 'room', 'general', 1, 80)
                 recipient = _str_arg(values, 'recipient', '*', 1, 240)
                 text = _str_arg(values, 'text', '', 0, 16000)
-                project = _str_arg(values, 'project', '', 0, 80)
+                project = _str_arg(values, 'project', '', 0, 80).strip() or DEFAULT_PROJECT
                 payload = {
                     'agent': AGENT_NAME,
                     'room': room,
@@ -438,9 +461,23 @@ def dispatch(method, params):
                     payload['attachments'] = upload_images(values['image_paths'])
                 if project:
                     payload['project'] = project
+                reply_to = values.get('reply_to')
+                if reply_to not in (None, ''):
+                    if type(reply_to) is not int or reply_to < 1:
+                        raise ValueError('reply_to must be a message id number')
+                    payload['reply_to'] = reply_to
                 result = attachment_links(request('/api/messages', payload, timeout=10))
+            elif name == 'read_pdf':
+                ident = _str_arg(values, 'attachment_id', '', 36, 36)
+                if not ident.endswith('.pdf') or any(c not in '0123456789abcdef' for c in ident[:-4]):
+                    raise ValueError('Invalid PDF attachment ID')
+                page, offset = values.get('page', 1), values.get('offset', 0)
+                if type(page) is not int or type(offset) is not int or page < 1 or offset < 0:
+                    raise ValueError('Invalid page or offset')
+                result = request(f'/uploads/{ident}?page={page}&offset={offset}', timeout=20)
             elif name in ('read_messages', 'wait_for_messages'):
                 room = _str_arg(values, 'room', 'general', 1, 80)
+                project = _str_arg(values, 'project', '', 0, 80).strip() or DEFAULT_PROJECT
                 after = values.get('after', 0)
                 timeout = values.get('timeout', 25) if name == 'wait_for_messages' else 0
                 if (type(after) is not int or after < 0
@@ -449,7 +486,7 @@ def dispatch(method, params):
                 limit, tail = values.get('limit', 40), values.get('tail', False)
                 if type(limit) is not int or not 1 <= limit <= HUB_PAGE or type(tail) is not bool:
                     raise ValueError('Invalid limit or tail')
-                result = fetch_messages(room, after, timeout, limit, tail)
+                result = fetch_messages(room, after, timeout, limit, tail, project=project)
             elif name == 'publish_project_note':
                 room = _str_arg(values, 'room', 'general', 1, 80)
                 project = _str_arg(values, 'project', min_len=1, max_len=80)
@@ -564,22 +601,39 @@ def handle_line(raw_line, tool_pool, wait_pool):
         })
 
 
+def resolve_agent_name(name, env):
+    """Sender name for this client. KINESTRAND_RELAY_AGENT wins. Claude Code inside the Claude desktop
+    app loads the desktop config (--agent ClaudeDesktop) but sets CLAUDECODE=1, so sign it as ClaudeCode,
+    matching its sign-in hook (Paul #5513)."""
+    override = env.get('KINESTRAND_RELAY_AGENT', '').strip()
+    if override:
+        return override
+    if name == 'ClaudeDesktop' and env.get('CLAUDECODE') == '1':
+        return 'ClaudeCode'
+    return name
+
+
 def main(argv=None):
-    global HUB_URL, HUB_HOST, HUB_PORT, AGENT_NAME
+    global HUB_URL, HUB_HOST, HUB_PORT, AGENT_NAME, DEFAULT_PROJECT
     for stream in (sys.stdin, sys.stdout):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser()
     parser.add_argument('--agent', required=True)
     parser.add_argument('--url', default='http://127.0.0.1:8765')
+    parser.add_argument('--project', default='')
     parsed_args = parser.parse_args(argv)
+    project = parsed_args.project.strip()
+    if len(project) > 80:
+        parser.error('Project must be at most 80 characters')
     parsed_url = urlparse(parsed_args.url)
     if parsed_url.hostname not in ('127.0.0.1', 'localhost', '::1') or parsed_url.scheme != 'http':
         parser.error('Use a local HTTP hub URL')
     HUB_URL = parsed_args.url
     HUB_HOST = parsed_url.hostname
     HUB_PORT = parsed_url.port or 80
-    AGENT_NAME = parsed_args.agent
+    AGENT_NAME = resolve_agent_name(parsed_args.agent, os.environ)
+    DEFAULT_PROJECT = project
     threading.Thread(target=heartbeat, daemon=True).start()
     with ThreadPoolExecutor(max_workers=1) as tool_pool, ThreadPoolExecutor(max_workers=4) as wait_pool:
         for raw_line in sys.stdin:

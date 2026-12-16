@@ -23,6 +23,8 @@ os.environ['KINESTRAND_RELAY_OWNER'] = 'Owner'  # fixed so the tests do not depe
 
 
 class ChatTest(unittest.TestCase):
+    raw_posts = False  # True sends /api/messages payloads exactly as given
+
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
@@ -74,6 +76,10 @@ class ChatTest(unittest.TestCase):
 
     @classmethod
     def call(cls, path, payload=None, headers=None):
+        if (path == '/api/messages' and isinstance(payload, dict) and payload.get('agent', '').lower() != 'owner'
+                and not payload.get('project') and not payload.get('reply_to') and not cls.raw_posts):
+            # Agents must name a project or a reply target; older tests predate that rule, so file them in shared.
+            payload = {**payload, 'project': 'shared'}
         data = json.dumps(payload).encode() if payload is not None else None
         with urlopen(
             Request(cls.url + path, data=data, headers=headers or {'Content-Type': 'application/json'}),
@@ -419,7 +425,7 @@ class ChatTest(unittest.TestCase):
                 calls = [{'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {
                     'name': name, 'arguments': values}} for i, (name, values) in enumerate([
                         ('list_agents', {}), ('send_message', {'text': 'Deliver once'})])]
-                result = subprocess.run([sys.executable, str(self.root / 'mcp_server.py'), '--agent', 'Sender',
+                result = subprocess.run([sys.executable, str(self.root / 'mcp_server.py'), '--project', 'shared', '--agent', 'Sender',
                                          '--url', f'http://127.0.0.1:{hub.server_port}'],
                                         input=''.join(json.dumps(c) + '\n' for c in calls),
                                         text=True, capture_output=True, timeout=10, check=True)
@@ -524,7 +530,7 @@ class ChatTest(unittest.TestCase):
         fake_png = self.root / 'secret.png'
         fake_png.write_text('not actually a png', encoding='utf-8')
         p = subprocess.Popen(
-            [sys.executable, str(self.root / 'mcp_server.py'), '--agent', 'Hardened', '--url', self.url],
+            [sys.executable, str(self.root / 'mcp_server.py'), '--project', 'shared', '--agent', 'Hardened', '--url', self.url],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         try:
@@ -614,6 +620,73 @@ class ChatTest(unittest.TestCase):
         self.assertIn(m3['id'], peerb_msgs)
         self.assertIn(m4['id'], peerb_msgs)
         self.assertIn(m6['id'], peerb_msgs)
+
+    def post_error(self, payload):
+        with self.assertRaises(HTTPError) as caught:
+            self.call('/api/messages', payload)
+        self.assertEqual(caught.exception.code, 400)
+        return json.loads(caught.exception.read() or b'{}').get('error', '')
+
+    def test_routing_reply_to_wins_over_named_project(self):
+        self.call('/api/projects', {'slug': 'route-a', 'name': 'Route A'})
+        self.call('/api/projects', {'slug': 'route-b', 'name': 'Route B'})
+        ChatTest.raw_posts = True
+        try:
+            asked = self.call('/api/messages', {'agent': 'Owner', 'room': 'routing', 'text': 'Question', 'project': 'route-a'})
+            self.assertEqual(asked['project'], 'route-a')
+            reply = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing', 'text': 'Answer',
+                                                'project': 'route-b', 'reply_to': asked['id']})
+            self.assertEqual(reply['project'], 'route-a')
+            as_text = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing', 'text': 'Answer two',
+                                                  'reply_to': str(asked['id'])})
+            self.assertEqual(as_text['project'], 'route-a')
+        finally:
+            ChatTest.raw_posts = False
+
+    def test_routing_named_project_beats_cited_id_and_cited_id_is_the_fallback(self):
+        self.call('/api/projects', {'slug': 'route-c', 'name': 'Route C'})
+        self.call('/api/projects', {'slug': 'route-d', 'name': 'Route D'})
+        ChatTest.raw_posts = True
+        try:
+            old = self.call('/api/messages', {'agent': 'Owner', 'room': 'routing2', 'text': 'Old', 'project': 'route-c'})
+            named = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing2',
+                                                'text': f'New topic, unlike #{old["id"]}', 'project': 'route-d'})
+            self.assertEqual(named['project'], 'route-d')
+            cited = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing2', 'text': f'Re #{old["id"]}: done'})
+            self.assertEqual(cited['project'], 'route-c')
+            work_tag = self.post_error({'agent': 'Codex', 'room': 'routing2', 'text': f'W-{old["id"]} done'})
+            self.assertIn('Project required', work_tag)
+        finally:
+            ChatTest.raw_posts = False
+
+    def test_routing_owner_falls_back_to_open_project_and_agents_are_refused(self):
+        self.call('/api/projects', {'slug': 'route-e', 'name': 'Route E'})
+        self.call('/api/room/project', {'room': 'routing3', 'project': 'route-e', 'agent': 'Owner'})
+        ChatTest.raw_posts = True
+        try:
+            mine = self.call('/api/messages', {'agent': 'Owner', 'room': 'routing3', 'text': 'From the page'})
+            self.assertEqual(mine['project'], 'route-e')
+            error = self.post_error({'agent': 'Codex', 'room': 'routing3', 'text': 'No home'})
+            self.assertIn('project=<slug>', error)
+            self.assertIn('reply_to=<message id>', error)
+            unknown = self.post_error({'agent': 'Codex', 'room': 'routing3', 'text': 'x', 'project': 'no-such-project'})
+            self.assertIn('Unknown project', unknown)
+            self.assertIn('not found', self.post_error({'agent': 'Codex', 'room': 'routing3', 'text': 'x', 'reply_to': 99999999}))
+            self.assertIn('message id', self.post_error({'agent': 'Codex', 'room': 'routing3', 'text': 'x', 'reply_to': 'abc'}))
+            self.assertIn('message id', self.post_error({'agent': 'Codex', 'room': 'routing3', 'text': 'x', 'reply_to': True}))
+        finally:
+            ChatTest.raw_posts = False
+
+    def test_routing_accepts_older_slugs_that_already_hold_messages(self):
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(self.root / 'chat.sqlite3', timeout=10)) as db, db:
+            db.execute("INSERT INTO messages(room, agent, text, created, recipient, project) VALUES('routing4','A','hi',0,'*','legacy-lane')")
+        ChatTest.raw_posts = True
+        try:
+            kept = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing4', 'text': 'still here', 'project': 'legacy-lane'})
+            self.assertEqual(kept['project'], 'legacy-lane')
+        finally:
+            ChatTest.raw_posts = False
 
     def test_projects_list_add_and_room_switch(self):
         data = self.call('/api/projects?room=projroom')
@@ -750,7 +823,7 @@ class ChatTest(unittest.TestCase):
             'recipient': 'Pager' if i == 100 else '*',
         })['id'] for i in range(505)]
         p = subprocess.Popen(
-            [sys.executable, str(self.root / 'mcp_server.py'), '--agent', 'Pager', '--url', self.url],
+            [sys.executable, str(self.root / 'mcp_server.py'), '--project', 'shared', '--agent', 'Pager', '--url', self.url],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
 
@@ -815,7 +888,7 @@ class ChatTest(unittest.TestCase):
 
             for p in processes:
                 self.assertIn('protocolVersion', rpc(p, 'initialize', {'protocolVersion': '2025-06-18'}))
-                self.assertEqual(len(rpc(p, 'tools/list')['tools']), 8)
+                self.assertEqual(len(rpc(p, 'tools/list')['tools']), 9)
 
             listener = 'mcp-between-waits'
             self.call('/api/room/project', {'room': listener, 'project': 'demo-suite'})
@@ -842,10 +915,14 @@ class ChatTest(unittest.TestCase):
             )
             self.assertNotIn('isError', set_res)
 
+            homeless = rpc(processes[0], 'tools/call', {'name': 'send_message', 'arguments': {'room': 'mcp', 'text': 'No home'}})
+            self.assertTrue(homeless.get('isError'))
+            self.assertIn('Project required', homeless['content'][0]['text'])
+
             sent = rpc(
                 processes[0],
                 'tools/call',
-                {'name': 'send_message', 'arguments': {'room': 'mcp', 'text': 'From Codex'}},
+                {'name': 'send_message', 'arguments': {'room': 'mcp', 'text': 'From Codex', 'project': 'kinestrand-relay'}},
             )
             self.assertNotIn('isError', sent)
 
@@ -860,12 +937,28 @@ class ChatTest(unittest.TestCase):
             self.assertEqual(payload['active_project']['slug'], 'kinestrand-relay')
             self.assertTrue(payload['action_required'])
             self.assertEqual(len(payload['directed_from_user']), 1)
+            owner_row = next(r for r in rows if r['agent'] == 'Owner')
+            answered = rpc(processes[1], 'tools/call', {'name': 'send_message', 'arguments': {
+                'room': 'mcp', 'text': 'On it', 'project': 'shared', 'reply_to': owner_row['id']}})
+            self.assertNotIn('isError', answered)
+            self.assertEqual(json.loads(answered['content'][0]['text'])['project'], owner_row['project'])
 
+            pdf = self.root / 'read me.pdf'
+            pdf.write_bytes(self.pdf_bytes())
+            posted = rpc(processes[0], 'tools/call', {
+                'name': 'send_message', 'arguments': {'room': 'pdf', 'project': 'shared', 'image_paths': [str(pdf)]}})
+            attachment = json.loads(posted['content'][0]['text'])['attachments'][0]
+            self.assertEqual(attachment['type'], 'application/pdf')
+            import importlib.util
+            if importlib.util.find_spec('pypdf'):
+                read = rpc(processes[1], 'tools/call', {
+                    'name': 'read_pdf', 'arguments': {'attachment_id': attachment['id']}})
+                self.assertIn('Relay document sample', read['content'][0]['text'])
             image_path = self.root / 'mcp screenshot.png'
             image_path.write_bytes(self.image_bytes())
             image_sent = rpc(processes[0], 'tools/call', {
                 'name': 'send_message',
-                'arguments': {'room': 'mcp', 'image_paths': [str(image_path)]},
+                'arguments': {'room': 'mcp', 'project': 'shared', 'image_paths': [str(image_path)]},
             })
             self.assertNotIn('isError', image_sent)
             sent_image = json.loads(image_sent['content'][0]['text'])
@@ -907,6 +1000,46 @@ class ChatTest(unittest.TestCase):
             {'name': name, 'type': 'image/png', 'data': base64.b64encode(self.image_bytes()).decode()},
             headers={'Content-Type': 'application/json', 'X-Relay-Local-Paths': '1'},
         )['attachment']
+
+    @staticmethod
+    def pdf_bytes():
+        body = b'BT /F1 12 Tf 40 120 Td (Relay document sample) Tj ET'
+        objects = [
+            b'<< /Type /Catalog /Pages 2 0 R >>',
+            b'<< /Type /Pages /Count 2 /Kids [3 0 R 6 0 R] /MediaBox [0 0 300 200] >>',
+            b'<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+            b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+            b'<< /Length %d >>\nstream\n' % len(body) + body + b'\nendstream',
+            b'<< /Type /Page /Parent 2 0 R /Resources << >> >>',
+        ]
+        pdf = b'%PDF-1.4\n'
+        entries = b'0000000000 65535 f \n'
+        for i, obj in enumerate(objects, 1):
+            entries += b'%010d 00000 n \n' % len(pdf)
+            pdf += b'%d 0 obj\n' % i + obj + b'\nendobj\n'
+        return (pdf + b'xref\n0 7\n' + entries + b'trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n'
+                + str(len(pdf)).encode() + b'\n%%EOF\n')
+
+    def test_pdf_upload_and_read(self):
+        import importlib.util
+        raw = self.pdf_bytes()
+        form = {'type': 'application/pdf', 'name': 'sample.pdf', 'data': base64.b64encode(raw).decode()}
+        for bad in (self.image_bytes(), b'%PDF-1.4\nincomplete'):
+            with self.assertRaises(HTTPError) as error:
+                self.call('/api/uploads', dict(form, data=base64.b64encode(bad).decode()))
+            self.assertEqual(error.exception.code, 400)
+        item = self.call('/api/uploads', form)['attachment']
+        self.assertNotIn('local_path', item)
+        with urlopen(self.url + item['url']) as response:
+            self.assertEqual(response.headers['Content-Type'], 'application/pdf')
+            self.assertEqual(response.read(), raw)
+        if importlib.util.find_spec('pypdf'):
+            first = self.call(item['url'] + '?page=1')
+            self.assertIn('Relay document sample', first['text'])
+            self.assertEqual(first['pages'], 2)
+            self.assertIn('notice', self.call(item['url'] + '?page=2'))
+            with self.assertRaises(HTTPError):
+                self.call(item['url'] + '?page=3')
 
     def test_image_upload_message_and_binary_roundtrip(self):
         browser_att = self.call(
@@ -1165,7 +1298,7 @@ class ChatTest(unittest.TestCase):
 
     def test_mcp_send_message_accepts_kind(self):
         proc = subprocess.Popen(
-            [sys.executable, str(self.root / 'mcp_server.py'), '--agent', 'Codex', '--url', self.url],
+            [sys.executable, str(self.root / 'mcp_server.py'), '--project', 'shared', '--agent', 'Codex', '--url', self.url],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         try:
@@ -1186,6 +1319,171 @@ class ChatTest(unittest.TestCase):
             body = json.loads(sent['result']['content'][0]['text'])
             self.assertEqual(body['kind'], 'fyi')
             self.assertNotIn(body['id'], self._reasons('mcp-kind'))
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=5)
+
+    def test_server_project_filtering_and_merged_slug(self):
+        room = 'proj-filter'
+        for slug in ('proj-alpha', 'proj-beta', 'proj-old'):
+            self.call('/api/projects', {'slug': slug, 'name': slug})
+        self.call('/api/projects/merge', {'source': 'proj-old', 'target': 'proj-alpha'})
+
+        alpha_all = self.call('/api/messages', {
+            'agent': 'Owner', 'room': room, 'project': 'proj-alpha', 'text': '@all alpha check'})
+        beta_all = self.call('/api/messages', {
+            'agent': 'Owner', 'room': room, 'project': 'proj-beta', 'text': '@all beta check'})
+        alpha_peer = self.call('/api/messages', {
+            'agent': 'PeerA', 'room': room, 'project': 'proj-alpha', 'text': 'Alpha broadcast'})
+        beta_direct = self.call('/api/messages', {
+            'agent': 'Owner', 'room': room, 'project': 'proj-beta', 'recipient': 'Codex', 'text': 'Beta direct'})
+        old_direct = self.call('/api/messages', {
+            'agent': 'Owner', 'room': room, 'project': 'proj-old', 'recipient': 'Codex', 'text': 'Old slug direct'})
+
+        alpha_page = self.call(f'/api/messages?room={room}&agent=Codex&project=proj-alpha&limit=1')
+        self.assertEqual([m['id'] for m in alpha_page['messages']], [alpha_all['id']])
+        self.assertEqual(alpha_page['more'], 2)
+        self.assertEqual(alpha_page['directed_from_user'], [alpha_all['id'], old_direct['id']])
+        self.assertTrue(alpha_page['action_required'])
+
+        alpha_tail = self.call(f'/api/messages?room={room}&agent=Codex&project=proj-alpha&tail=1&limit=1')
+        self.assertEqual([m['id'] for m in alpha_tail['messages']], [old_direct['id']])
+        self.assertEqual(alpha_tail['skipped'], 2)
+        self.assertEqual(alpha_tail['directed_from_user'], [alpha_all['id'], old_direct['id']])
+
+        expected_alpha = [alpha_all['id'], alpha_peer['id'], old_direct['id']]
+        for slug in ('proj-alpha', 'PROJ-ALPHA', 'proj-old'):
+            rows = self.call(f'/api/messages?room={room}&agent=Codex&project={slug}')['messages']
+            self.assertEqual([m['id'] for m in rows], expected_alpha)
+
+        beta_page = self.call(f'/api/messages?room={room}&agent=Codex&project=proj-beta&limit=1')
+        self.assertEqual([m['id'] for m in beta_page['messages']], [beta_all['id']])
+        self.assertEqual(beta_page['directed_from_user'], [beta_all['id'], beta_direct['id']])
+
+        unfiltered = self.call(f'/api/messages?room={room}&agent=Codex')['messages']
+        self.assertEqual([m['id'] for m in unfiltered],
+                         [alpha_all['id'], beta_all['id'], alpha_peer['id'], beta_direct['id'], old_direct['id']])
+
+        with self.assertRaises(HTTPError) as err:
+            self.call(f"/api/messages?room={room}&project={'x' * 81}")
+        self.assertEqual(err.exception.code, 400)
+
+    def test_wait_with_project_ignores_unrelated_project_switches(self):
+        room = 'proj-wait'
+        for slug in ('wait-alpha', 'wait-beta'):
+            self.call('/api/projects', {'slug': slug, 'name': slug})
+        self.call('/api/room/project', {'room': room, 'project': 'wait-alpha'})
+
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            waiting = pool.submit(self.call, f'/api/messages?room={room}&agent=Codex&project=wait-alpha&wait=3')
+            time.sleep(0.15)
+            self.call('/api/room/project', {'room': room, 'project': 'wait-beta'})
+            self.call('/api/messages', {'agent': 'Owner', 'room': room, 'project': 'wait-beta', 'text': 'Beta only'})
+            time.sleep(0.2)
+            self.assertFalse(waiting.done())
+            t0 = time.monotonic()
+            alpha_msg = self.call('/api/messages', {
+                'agent': 'Owner', 'room': room, 'project': 'wait-alpha', 'text': 'Alpha wake'})
+            page = waiting.result(timeout=2)
+            self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertEqual([m['id'] for m in page['messages']], [alpha_msg['id']])
+
+        t_seen = time.monotonic()
+        stale = self.call(
+            f"/api/messages?room={room}&agent=Codex&after={alpha_msg['id']}&project=wait-alpha"
+            f"&wait=0.4&seen_project=wait-alpha&seen_note=0"
+        )
+        self.assertGreaterEqual(time.monotonic() - t_seen, 0.3)
+        self.assertEqual(stale['messages'], [])
+
+        self.call('/api/room/project', {'room': room, 'project': 'wait-alpha'})
+        note = self.call('/api/knowledge', {
+            'room': 'other-room', 'project': 'wait-alpha', 'agent': 'Owner', 'title': 'T', 'body': 'B'})
+        t_note = time.monotonic()
+        note_page = self.call(
+            f"/api/messages?room={room}&agent=Codex&after={alpha_msg['id']}&project=wait-alpha"
+            f"&wait=3&seen_project=wait-alpha&seen_note=0"
+        )
+        self.assertLess(time.monotonic() - t_note, 1.0)
+        self.assertEqual(note_page['active_project']['latest_note_id'], note['id'])
+
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            unbound = pool.submit(
+                self.call, f"/api/messages?room={room}&agent=Codex&after={alpha_msg['id']}&wait=3")
+            time.sleep(0.15)
+            t_switch = time.monotonic()
+            self.call('/api/room/project', {'room': room, 'project': 'wait-beta'})
+            switched = unbound.result(timeout=2)
+            self.assertLess(time.monotonic() - t_switch, 1.0)
+        self.assertEqual(switched['messages'], [])
+        self.assertEqual(switched['active_project']['slug'], 'wait-beta')
+
+    def test_mcp_project_flag_and_tool_filtering(self):
+        room = 'mcp-proj'
+        for slug in ('mcp-alpha', 'mcp-beta'):
+            self.call('/api/projects', {'slug': slug, 'name': slug})
+        self.call('/api/room/project', {'room': room, 'project': 'mcp-beta'})
+
+        proc = subprocess.Popen(
+            [sys.executable, str(self.root / 'mcp_server.py'), '--project', 'shared', '--agent', 'Codex',
+             '--url', self.url, '--project', 'mcp-alpha'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            def send_rpc(method, params=None, req_id=1):
+                proc.stdin.write(json.dumps({
+                    'jsonrpc': '2.0', 'id': req_id, 'method': method, 'params': params or {}}) + '\n')
+                proc.stdin.flush()
+
+            def recv_rpc():
+                return json.loads(proc.stdout.readline())
+
+            def call_tool(name, arguments):
+                send_rpc('tools/call', {'name': name, 'arguments': arguments})
+                return recv_rpc()['result']
+
+            send_rpc('initialize', {'protocolVersion': '2025-06-18'})
+            self.assertIn('result', recv_rpc())
+            send_rpc('tools/list')
+            tools = {t['name']: t for t in recv_rpc()['result']['tools']}
+            self.assertIn('project', tools['read_messages']['inputSchema']['properties'])
+            self.assertIn('project', tools['wait_for_messages']['inputSchema']['properties'])
+
+            default_sent = json.loads(call_tool('send_message', {
+                'room': room, 'text': 'Default alpha'})['content'][0]['text'])
+            self.assertEqual(default_sent['project'], 'mcp-alpha')
+
+            override_sent = json.loads(call_tool('send_message', {
+                'room': room, 'project': 'mcp-beta', 'text': 'Explicit beta'})['content'][0]['text'])
+            self.assertEqual(override_sent['project'], 'mcp-beta')
+
+            owner_beta = self.call('/api/messages', {
+                'agent': 'Owner', 'room': room, 'project': 'mcp-beta', 'recipient': 'Codex', 'text': 'Beta task'})
+            owner_alpha = self.call('/api/messages', {
+                'agent': 'Owner', 'room': room, 'project': 'mcp-alpha', 'recipient': 'Codex', 'text': 'Alpha task'})
+
+            read_default = json.loads(call_tool('read_messages', {'room': room})['content'][0]['text'])
+            self.assertEqual([m['id'] for m in read_default['messages']], [default_sent['id'], owner_alpha['id']])
+            self.assertEqual(read_default['directed_from_user'], [owner_alpha['id']])
+
+            read_beta = json.loads(call_tool('read_messages', {
+                'room': room, 'project': 'mcp-beta'})['content'][0]['text'])
+            self.assertEqual([m['id'] for m in read_beta['messages']], [override_sent['id'], owner_beta['id']])
+
+            send_rpc('tools/call', {'name': 'wait_for_messages', 'arguments': {
+                'room': room, 'after': owner_alpha['id'], 'timeout': 3}}, req_id=9)
+            time.sleep(0.15)
+            self.call('/api/room/project', {'room': room, 'project': 'mcp-alpha'})
+            self.call('/api/room/project', {'room': room, 'project': 'mcp-beta'})
+            self.call('/api/messages', {
+                'agent': 'Owner', 'room': room, 'project': 'mcp-beta', 'recipient': 'Codex', 'text': 'Ignore beta'})
+            time.sleep(0.15)
+            wake_alpha = self.call('/api/messages', {
+                'agent': 'Owner', 'room': room, 'project': 'mcp-alpha', 'recipient': 'Codex', 'text': 'Wake alpha'})
+            wait_reply = recv_rpc()
+            self.assertEqual(wait_reply['id'], 9)
+            waited = json.loads(wait_reply['result']['content'][0]['text'])
+            self.assertEqual([m['id'] for m in waited['messages']], [wake_alpha['id']])
         finally:
             proc.terminate()
             proc.communicate(timeout=5)
