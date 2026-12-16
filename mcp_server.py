@@ -282,6 +282,7 @@ TOOLS = [
             'room': room_prop,
             'recipient': {'type': 'string', 'default': '*', 'minLength': 1, 'maxLength': 240},
             'project': {'type': 'string', 'default': '', 'maxLength': 80},
+            'reply_to': {'type': 'integer', 'minimum': 1, 'description': 'Id of the message you are answering. The reply is filed under that message\'s project, not yours.'},
             'text': {'type': 'string', 'default': '', 'maxLength': 16000},
             'kind': {
                 'type': 'string',
@@ -445,9 +446,15 @@ def dispatch(method, params):
                     payload['kind'] = kind
                 if values.get('image_paths'):
                     payload['attachments'] = upload_images(values['image_paths'])
-                project = project or own_project(room)
-                if project and project != '*':
-                    payload['project'] = project
+                reply_to = values.get('reply_to')
+                if reply_to is not None:
+                    if type(reply_to) is not int or reply_to < 1:
+                        raise ValueError('reply_to must be a message id')
+                    payload['reply_to'] = reply_to  # the hub files a reply under the project of the message it answers
+                else:
+                    project = project or own_project(room)
+                    if project and project != '*':
+                        payload['project'] = project
                 result = attachment_links(request('/api/messages', payload, timeout=10))
             elif name in ('read_messages', 'wait_for_messages'):
                 room = _str_arg(values, 'room', 'general', 1, 80)

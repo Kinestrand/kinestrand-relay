@@ -1618,11 +1618,21 @@ class Handler(BaseHTTPRequestHandler):
                         explicit_project = ''
                     if not isinstance(explicit_project, str) or len(explicit_project) > 80:
                         raise ValueError('Project must be a string up to 80 characters')
-                    project = merged_slug(db, explicit_project.strip())
+                    reply_to = data.get('reply_to')
+                    project = ''
+                    if reply_to is not None:
+                        if type(reply_to) is not int or reply_to < 1:
+                            raise ValueError('reply_to must be a message id')
+                        answered = db.execute('SELECT project FROM messages WHERE id=? AND room=?',
+                                              (reply_to, room)).fetchone()
+                        if answered is None:
+                            raise ValueError(f'reply_to #{reply_to} is not a message in this room')
+                        # A reply belongs to the project of the message it answers, whatever the sender is working in.
+                        project = merged_slug(db, answered['project'] or '')
                     if not project:
-                        # The sender's own project first: the room's active project follows the owner's UI
-                        # and would stamp an agent's message with a project it is not working in.
-                        project = active_project_for_room(db, room, name)['slug']
+                        project = merged_slug(db, explicit_project.strip())
+                    if not project:
+                        project = active_project_for_room(db, room)['slug']
                     kind = message_kind(data.get('kind'))
                     cur = db.execute(
                         'INSERT INTO messages(room, agent, text, created, recipient, project, attachments, kind) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',

@@ -659,17 +659,24 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(page['active_project']['slug'], 'proj-b')
 
         # The agent's own messages carry its project, not the room's.
+        # A send with no project and no reply target falls back to the room's project, not the agent's.
         sent = self.call('/api/messages', {'agent': 'Codex', 'room': room, 'text': 'on it'})
-        self.assertEqual(sent['project'], 'proj-b')
+        self.assertEqual(sent['project'], 'proj-a')
+        # A reply takes the project of the message it answers, even when the sender names another.
+        reply = self.call('/api/messages', {'agent': 'Codex', 'room': room, 'reply_to': b['id'], 'project': 'proj-a', 'text': 'done B'})
+        self.assertEqual(reply['project'], 'proj-b')
+        for bad in (0, 'x', 99999):
+            with self.assertRaises(HTTPError):
+                self.call('/api/messages', {'agent': 'Codex', 'room': room, 'reply_to': bad, 'text': 'no'})
         # The owner's view is never filtered, and an explicit project=* opts out for an agent.
         owner_page = self.call(f'/api/messages?room={room}&agent=Owner')
-        self.assertEqual([m['id'] for m in owner_page['messages']], [a['id'], b['id'], shared['id'], sent['id']])
+        self.assertEqual([m['id'] for m in owner_page['messages']], [a['id'], b['id'], shared['id'], sent['id'], reply['id']])
         self.assertNotIn('other_projects', owner_page)
         everything = self.call(f'/api/messages?room={room}&agent=Codex&project=*')
-        self.assertEqual(len(everything['messages']), 4)
+        self.assertEqual(len(everything['messages']), 5)
         # A reader that names its project per request (hook with --project) gets the same filtering.
         hook_view = self.call(f'/api/messages?room={room}&agent=Codex&project=proj-a')
-        self.assertEqual([m['id'] for m in hook_view['messages']], [a['id'], shared['id']])
+        self.assertEqual([m['id'] for m in hook_view['messages']], [a['id'], shared['id'], sent['id']])
         # An agent that never declared a project keeps the old behaviour.
         cast = self.call('/api/messages', {'agent': 'Owner', 'room': room, 'project': 'proj-a', 'text': 'all hands'})
         self.assertIn(cast['id'], [m['id'] for m in self.call(f'/api/messages?room={room}&agent=Legacy')['messages']])
