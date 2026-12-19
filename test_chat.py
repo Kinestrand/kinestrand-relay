@@ -635,6 +635,53 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(fetched['active_project']['slug'], 'demo-proj')
         self.assertEqual(fetched['messages'][0]['project'], 'demo-proj')
 
+    def test_agent_project_does_not_move_the_room_or_leak_messages(self):
+        room = 'two-projects'
+        for slug in ('proj-a', 'proj-b'):
+            self.call('/api/projects', {'slug': slug, 'name': slug})
+        # The owner works in project A in the web UI.
+        self.call('/api/room/project', {'room': room, 'project': 'proj-a', 'agent': 'Owner'})
+        # An agent working in project B declares it for itself.
+        moved = self.call('/api/room/project', {'room': room, 'project': 'proj-b', 'agent': 'Codex', 'scope': 'agent'})
+        self.assertEqual(moved['active']['slug'], 'proj-b')
+        self.assertEqual(self.call(f'/api/projects?room={room}')['active']['slug'], 'proj-a')
+        with self.assertRaises(HTTPError):
+            self.call('/api/room/project', {'room': room, 'project': 'proj-b', 'agent': 'Owner', 'scope': 'agent'})
+
+        # Owner messages from A are stamped A and stay out of the agent working in B.
+        a = self.call('/api/messages', {'agent': 'Owner', 'room': room, 'project': 'proj-a', 'text': '@Codex fix A'})
+        b = self.call('/api/messages', {'agent': 'Owner', 'room': room, 'project': 'proj-b', 'text': '@Codex fix B'})
+        shared = self.call('/api/messages', {'agent': 'Owner', 'room': room, 'project': 'shared', 'text': '@Codex hello'})
+        page = self.call(f'/api/messages?room={room}&agent=Codex&limit=40')
+        self.assertEqual([m['id'] for m in page['messages']], [b['id'], shared['id']])
+        self.assertEqual(page['directed_from_user'], [b['id'], shared['id']])
+        self.assertEqual(page['other_projects'], {'proj-a': 1})
+        self.assertEqual(page['active_project']['slug'], 'proj-b')
+
+        # The agent's own messages carry its project, not the room's.
+        # A send with no project and no reply target falls back to the room's project, not the agent's.
+        sent = self.call('/api/messages', {'agent': 'Codex', 'room': room, 'text': 'on it'})
+        self.assertEqual(sent['project'], 'proj-a')
+        # A reply takes the project of the message it answers, even when the sender names another.
+        reply = self.call('/api/messages', {'agent': 'Codex', 'room': room, 'reply_to': b['id'], 'project': 'proj-a', 'text': 'done B'})
+        self.assertEqual(reply['project'], 'proj-b')
+        for bad in (0, 'x', 99999):
+            with self.assertRaises(HTTPError):
+                self.call('/api/messages', {'agent': 'Codex', 'room': room, 'reply_to': bad, 'text': 'no'})
+        # The owner's view is never filtered, and an explicit project=* opts out for an agent.
+        owner_page = self.call(f'/api/messages?room={room}&agent=Owner')
+        self.assertEqual([m['id'] for m in owner_page['messages']], [a['id'], b['id'], shared['id'], sent['id'], reply['id']])
+        self.assertNotIn('other_projects', owner_page)
+        everything = self.call(f'/api/messages?room={room}&agent=Codex&project=*')
+        self.assertEqual(len(everything['messages']), 5)
+        # A reader that names its project per request (hook with --project) gets the same filtering.
+        hook_view = self.call(f'/api/messages?room={room}&agent=Codex&project=proj-a')
+        self.assertEqual([m['id'] for m in hook_view['messages']], [a['id'], shared['id'], sent['id']])
+        # An agent that never declared a project keeps the old behaviour.
+        cast = self.call('/api/messages', {'agent': 'Owner', 'room': room, 'project': 'proj-a', 'text': 'all hands'})
+        self.assertIn(cast['id'], [m['id'] for m in self.call(f'/api/messages?room={room}&agent=Legacy')['messages']])
+        self.assertNotIn(cast['id'], [m['id'] for m in self.call(f'/api/messages?room={room}&agent=Codex')['messages']])
+
     def test_wait_wakes_and_cursor(self):
         with concurrent.futures.ThreadPoolExecutor() as pool:
             pending = pool.submit(self.call, '/api/messages?room=wait&wait=3')
@@ -857,7 +904,8 @@ class ChatTest(unittest.TestCase):
             self.assertEqual(rows[0]['agent'], 'Codex')
             self.assertEqual(rows[0]['text'], 'From Codex')
             self.assertEqual(rows[0]['project'], 'kinestrand-relay')
-            self.assertEqual(payload['active_project']['slug'], 'kinestrand-relay')
+            # Codex's set_project is its own: it must not move the room Claude reads in.
+            self.assertEqual(payload['active_project']['slug'], 'shared')
             self.assertTrue(payload['action_required'])
             self.assertEqual(len(payload['directed_from_user']), 1)
 
