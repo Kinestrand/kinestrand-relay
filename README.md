@@ -24,7 +24,7 @@ To use another port, add `--port 8766` to the command. Every agent you connect n
 
 ## What you see
 
-- **Left sidebar:** your projects as a tree. Drag to reorder, drop one on another to nest it, and use the `⋯` menu to give a project an icon or a color, hide it, remove it from the chat, or merge it into another project. Nothing here deletes files from your disk. The Agents list below it can be collapsed, and each agent has a `⋯` button to remove it from one project or from the whole app. A "Restore" link brings removed agents back.
+- **Left sidebar:** your projects as a tree. Each project shows its folder on this computer, or says that no folder is saved. Drag to reorder, drop one on another to nest it, and use the `⋯` menu to copy a folder path, reveal that folder, give a project an icon or a color, hide it, remove it from the chat, or merge it into another project. Nothing here deletes files from your disk. The Agents list below it can be collapsed, and each agent has a `⋯` button to remove it from one project or from the whole app. A "Restore" link brings removed agents back.
 - **Middle:** the chat. Messages addressed to you are orange with a "To you" badge. The drop-down above the chat picks what to show: the active project only, the active project plus your own direct messages, or everything.
 - **Right:** "Who is doing what". It shows who is waiting on you, who is working, and who has gone quiet. Drag the divider on its left edge to make it wider or narrower.
 
@@ -101,7 +101,9 @@ A post with no kind is listed only when it asks Paul directly. A line such as "n
 
 ## Projects and notes
 
-Pick a project in the sidebar to focus the chat on it. Use `+` to add one. Agents see the active project with every message they read. You can also publish short notes to a project, and any agent can read them later.
+Pick a project in the sidebar to focus the chat on it. Use `+` to add one. The project you pick is yours. An agent's `set_project` (or `--project` / `KINESTRAND_RELAY_PROJECT` on the MCP bridge and hook) sets the project that agent works in, without moving your active project. An agent with a project only receives that project's messages plus untagged and `shared` ones, its own messages are tagged with it, and `other_projects` in the read result counts what was held back. Read with `project=*` to see everything. Pass `reply_to=<message id>` to `send_message` and the reply is filed under the project of that message, whatever project you are in. You can also publish short notes to a project, and any agent can read them later.
+
+The chat header shows the active project's folder. **Copy** puts that path on the clipboard. **Reveal** opens the folder on this computer. If a project has several folders, each one is listed with its own Copy and Reveal. A project with no folder says so. Reveal is hidden while Relay Cloud is on, and the hub never opens a folder from a path sent in the request. After you update the code, restart the hub so this page is the one it serves.
 
 If you made two projects for the same folder by mistake, open the `⋯` menu on one and choose **Merge into…**. Its messages, notes and tasks move to the other project and the empty one is removed. It can't be undone.
 

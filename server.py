@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import socket
+import socketserver
 import sqlite3
 import struct
 import subprocess
@@ -281,6 +282,19 @@ class FastThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
+    def server_bind(self):
+        """Bind the port without a reverse DNS lookup.
+
+        The stock HTTP server looks up a hostname after bind and before listen.
+        That lookup can stall for about half a minute. Until it finishes, the
+        port is taken but not open, so clients time out. Relay does not use
+        the looked-up name.
+        """
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
 
 def data_dir():
     """Folder for SQLite and uploads. Unset means the folder that holds server.py."""
@@ -342,6 +356,11 @@ def init_db():
             );
             CREATE INDEX IF NOT EXISTS notes_by_project ON project_notes(project, id);
             CREATE TABLE IF NOT EXISTS project_merges(old TEXT PRIMARY KEY COLLATE NOCASE, target TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS agent_project(
+                room TEXT NOT NULL, agent TEXT NOT NULL COLLATE NOCASE,
+                project TEXT NOT NULL, updated REAL NOT NULL DEFAULT 0,
+                PRIMARY KEY(room, agent)
+            );
             CREATE TABLE IF NOT EXISTS room_state(
                 room TEXT PRIMARY KEY,
                 project TEXT DEFAULT 'shared',
@@ -643,6 +662,7 @@ def merge_projects(source, target):
         for table in ('messages', 'project_notes', 'work'):
             db.execute(f'UPDATE {table} SET project=? WHERE lower(project)=lower(?)', (dst, src))
         db.execute('UPDATE room_state SET project=? WHERE lower(project)=lower(?)', (dst, src))
+        db.execute('UPDATE agent_project SET project=? WHERE lower(project)=lower(?)', (dst, src))
         db.execute('UPDATE project_merges SET target=? WHERE lower(target)=lower(?)', (dst, src))
         db.execute('INSERT OR REPLACE INTO project_merges(old, target) VALUES(?, ?)', (src, dst))
         db.execute('DELETE FROM projects WHERE lower(slug)=lower(?)', (src,))
@@ -650,9 +670,101 @@ def merge_projects(source, target):
     return {'merged': src, 'into': dst}
 
 
+# A drive letter uses a colon, so a colon splits folders only when every piece is absolute.
+_WIN_DRIVE = re.compile(r'(?:^|[\r\n;])[A-Za-z]:[\\/]')
+
+
+def project_folders(paths):
+    """Split a stored paths string into folder locations, in order, without duplicates."""
+    if not isinstance(paths, str):
+        return []
+    text = paths.strip()
+    if not text:
+        return []
+    if re.search(r'[\r\n;]', text) or _WIN_DRIVE.search(text):
+        parts = re.split(r'[\r\n;]+', text)
+    else:
+        colon_parts = [part.strip() for part in text.split(':')]
+        parts = colon_parts if len(colon_parts) > 1 and all(part.startswith('/') for part in colon_parts) else [text]
+    folders = []
+    for part in parts:
+        folder = part.strip()
+        if folder and folder not in folders:
+            folders.append(folder)
+    return folders
+
+
+def annotate_project(row):
+    project = dict(row)
+    project['folders'] = project_folders(project.get('paths') or '')
+    return project
+
+
+def directory_for_reveal(folders, index):
+    """Return the saved folder at index. The index is the only choice; no path is accepted here."""
+    if not folders:
+        raise ValueError('No folder saved for this project')
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0 or index >= len(folders):
+        raise ValueError('Unknown folder for this project')
+    raw = folders[index]
+    if not isinstance(raw, str) or '\x00' in raw or any(ch in raw for ch in '\r\n'):
+        raise ValueError('That saved location is not a folder')
+    try:
+        path = Path(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('That saved location is not a folder') from exc
+    if not path.is_absolute():
+        raise ValueError('That saved location is not a folder')
+    try:
+        if not path.is_dir():
+            raise ValueError('That folder is not on this computer')
+        resolved = path.resolve()
+    except OSError as exc:
+        raise ValueError('That folder is not on this computer') from exc
+    if not resolved.is_absolute() or not resolved.is_dir():
+        raise ValueError('That saved location is not a folder')
+    return resolved
+
+
+def open_folder(folder):
+    """Open a directory in the file manager on this computer. Relay Cloud never reaches this."""
+    if cloud_mode():
+        raise RuntimeError('Reveal is off')
+    target = str(folder)
+    sink = os.environ.get('KINESTRAND_RELAY_REVEAL_SINK', '').strip()
+    if sink:
+        with Path(sink).open('a', encoding='utf-8') as handle:
+            handle.write(target + '\n')
+        return
+    try:
+        if os.name == 'nt':
+            os.startfile(target)  # a directory opens in the file manager
+        elif sys.platform == 'darwin':
+            subprocess.run(['open', target], check=False, timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run(['xdg-open', target], check=False, timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError('Could not open that folder') from exc
+
+
+def reveal_project_folder(slug, index):
+    """Open one folder already saved on a real project. Returns False when Reveal is off."""
+    if cloud_mode():
+        return False
+    with connect() as db:
+        row = db.execute('SELECT paths FROM projects WHERE slug=? COLLATE NOCASE', (slug,)).fetchone()
+        if not row:
+            raise ValueError('Unknown project')
+        folder = directory_for_reveal(project_folders(row['paths'] or ''), index)
+    open_folder(folder)
+    return True
+
+
 def list_projects_data(db, room):
     projects = [
-        dict(r)
+        annotate_project(r)
         for r in db.execute(
             'SELECT slug, name, paths, updated FROM projects ORDER BY CASE WHEN slug="shared" THEN 0 ELSE 1 END, lower(name)'
         )
@@ -669,13 +781,28 @@ def list_projects_data(db, room):
     return projects, active_project_for_room(db, room)
 
 
-def active_project_for_room(db, room):
+def agent_project_slug(db, room, agent):
+    """The project this agent declared for itself in this room, or '' when it never did."""
+    if not agent:
+        return ''
+    row = db.execute('SELECT project FROM agent_project WHERE room=? AND agent=?', (room, agent)).fetchone()
+    return row['project'] if row else ''
+
+
+def active_project_for_room(db, room, agent=None):
+    """The room's active project, or the agent's own project when it declared one.
+
+    The room value is shared by everyone and follows whatever the owner picked in the web UI.
+    An agent that works in a different project declares its own, so it neither moves the room
+    nor inherits it.
+    """
     state = db.execute('SELECT project, updated_by, updated FROM room_state WHERE room=?', (room,)).fetchone()
-    slug = state['project'] if state and state['project'] else 'shared'
+    own = agent_project_slug(db, room, agent)
+    slug = own or (state['project'] if state and state['project'] else 'shared')
     project = db.execute('SELECT slug, name, paths FROM projects WHERE slug=? COLLATE NOCASE', (slug,)).fetchone()
-    active = dict(project) if project else {'slug': slug, 'name': slug, 'paths': ''}
+    active = annotate_project(project) if project else {'slug': slug, 'name': slug, 'paths': '', 'folders': []}
     newest = db.execute('SELECT MAX(id) FROM project_notes WHERE project=?', (active['slug'],)).fetchone()[0]
-    return {**active, 'room': room, 'updated_by': state['updated_by'] if state else '',
+    return {**active, 'room': room, 'updated_by': (agent if own else state['updated_by'] if state else ''),
             'updated': state['updated'] if state else 0, 'latest_note_id': newest or 0}
 
 
@@ -786,17 +913,32 @@ def message_page(room, after, agent, limit=None, tail=False, include_local_path=
     order = 'DESC' if tail else 'ASC'
     with connect() as db:
         db.execute('BEGIN')  # page, counts and assignment IDs must describe the same snapshot
-        filter_project = merged_slug(db, (project or '').strip())
-        if filter_project:
-            where += ' AND lower(project)=lower(?)'
-            params = (*params, filter_project)
+        requested = (project or '').strip()
+        held = {}
+        if requested == '*':
+            mine = ''  # explicit opt-out: show every project
+        elif requested:
+            mine = merged_slug(db, requested)
+        elif agent.lower() == OWNER_NAME:
+            mine = ''  # the owner's view is never filtered
+        else:
+            mine = agent_project_slug(db, room, agent)
+        if mine:
+            in_scope = "(project='' OR lower(project)='shared' OR lower(project)=lower(?))"
+            for r in db.execute(f'SELECT lower(project) AS p, count(*) AS n {where} AND NOT {in_scope} GROUP BY 1',
+                                (*params, mine)):
+                held[r['p']] = r['n']
+            where += f' AND {in_scope}'
+            params = (*params, mine)
         rows = [message_data(r, include_local_path=include_local_path) for r in db.execute(
             f'SELECT * {where} ORDER BY id {order} LIMIT ?', (*params, limit or 500))]
         if tail:
             rows.reverse()
         page = {'messages': rows, 'cursor': rows[-1]['id'] if rows else after,
-                'active_project': active_project_for_room(db, room),
+                'active_project': active_project_for_room(db, room, agent),
                 'agent_states': agent_states_data(db)}
+        if held:
+            page['other_projects'] = held
         if limit is None:
             return page
         # A short page already contains every visible row. Only full pages need a count.
@@ -1406,6 +1548,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({
                     'name': 'Kinestrand Relay',
                     'owner': OWNER_LABEL,
+                    'reveal': not cloud_mode(),
                 })
             elif url.path.startswith('/uploads/'):
                 ident = url.path.removeprefix('/uploads/')
@@ -1599,7 +1742,7 @@ class Handler(BaseHTTPRequestHandler):
         valid_paths = {
             '/api/uploads', '/api/knowledge', '/api/work',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
-            '/api/projects/merge', '/api/projects/rename',
+            '/api/projects/merge', '/api/projects/rename', '/api/projects/reveal',
             '/api/prefs', '/api/agent_state', '/api/agent_state/seen',
         }
         if path not in valid_paths:
@@ -1624,6 +1767,19 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == '/api/knowledge':
                 return self.reply(publish_note(data), 201)
+
+            if path == '/api/projects/reveal':
+                # A hosted hub must never open a folder, even for a local-looking request.
+                if cloud_mode():
+                    return self.reply({'error': 'Not found'}, 404)
+                if any(key in data for key in ('path', 'paths', 'folder')):
+                    raise ValueError('Reveal opens a saved project folder')
+                slug = data.get('slug')
+                if not isinstance(slug, str) or not slug.strip():
+                    raise ValueError('Project slug required')
+                if not reveal_project_folder(slug.strip(), data.get('index', 0)):
+                    return self.reply({'error': 'Not found'}, 404)
+                return self.reply({'ok': True})
 
             if path == '/api/projects/rename':
                 slug, name = data.get('slug'), data.get('name')
@@ -1705,19 +1861,32 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Agent name must be a string')
                 proj = raw_proj.strip()
                 who = raw_who.strip() or OWNER_LABEL
+                agent_scope = data.get('scope') == 'agent'
+                if agent_scope and who.lower() == OWNER_NAME:
+                    raise ValueError('The owner sets the room project, not an agent project')
                 now = time.time()
                 with connect() as db:
                     row = db.execute('SELECT slug, name, paths FROM projects WHERE lower(slug)=lower(?)', (proj,)).fetchone()
                     if not row:
                         raise ValueError(f'Unknown project: {proj}')
-                    db.execute(
-                        """
-                        INSERT INTO room_state(room, project, updated_by, updated) VALUES(?, ?, ?, ?)
-                        ON CONFLICT(room) DO UPDATE SET project=excluded.project, updated_by=excluded.updated_by, updated=excluded.updated
-                        """,
-                        (room, row['slug'], who, now),
-                    )
-                    active = active_project_for_room(db, room)
+                    if agent_scope:
+                        # An agent moving between projects must not move the room or the owner's page.
+                        db.execute(
+                            """
+                            INSERT INTO agent_project(room, agent, project, updated) VALUES(?, ?, ?, ?)
+                            ON CONFLICT(room, agent) DO UPDATE SET project=excluded.project, updated=excluded.updated
+                            """,
+                            (room, who, row['slug'], now),
+                        )
+                    else:
+                        db.execute(
+                            """
+                            INSERT INTO room_state(room, project, updated_by, updated) VALUES(?, ?, ?, ?)
+                            ON CONFLICT(room) DO UPDATE SET project=excluded.project, updated_by=excluded.updated_by, updated=excluded.updated
+                            """,
+                            (room, row['slug'], who, now),
+                        )
+                    active = active_project_for_room(db, room, who if agent_scope else None)
                 bump_state()
                 return self.reply({'active': active})
 

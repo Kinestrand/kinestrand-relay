@@ -40,6 +40,11 @@ class HookTest(unittest.TestCase):
         self.assertEqual(legacy.read_text(), 'legacy watcher')
         self.assertEqual(len(list(legacy.parent.glob('*.watcher'))), 3)
 
+    def test_lines_show_the_project_a_message_belongs_to(self):
+        # Dec 16 format: every line carries "[project: slug]", including shared.
+        self.assertIn('[project: proj-a]', hook.line({'id': 3, 'agent': 'Owner', 'recipient': 'Codex', 'text': 'x', 'project': 'proj-a'}))
+        self.assertIn('[project: shared]', hook.line({'id': 4, 'agent': 'Owner', 'recipient': '*', 'text': 'x', 'project': 'shared'}))
+
     def test_agent_and_room_traversal_and_unicode_sanitization(self):
         with patch.multiple(hook, AGENT='../../evil*', ROOM='room?/*', create=True):
             path = hook.state_file('cursor')

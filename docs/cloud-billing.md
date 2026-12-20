@@ -39,6 +39,7 @@ Relay reads only `KINESTRAND_RELAY_STRIPE_KEY`. A key sitting in a different var
 ## Safety rules
 
 - Self-hosted Relay is unchanged unless `KINESTRAND_RELAY_CLOUD` is `1`.
+- Reveal is off in Relay Cloud, so a hosted hub never opens a folder.
 - The module uses the Python standard library only. No new packages.
 - Card numbers are never stored here. Stripe holds the card.
 - Webhooks are checked with the `t=...,v1=...` signature before any change is saved. The same event id is applied once.

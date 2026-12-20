@@ -21,6 +21,9 @@ HUB_HOST = '127.0.0.1'
 HUB_PORT = 8765
 AGENT_NAME = ''
 DEFAULT_PROJECT = ''
+# Project this bridge works in, per room. Seeded by --project / KINESTRAND_RELAY_PROJECT, moved by set_project.
+AGENT_PROJECT = ''
+ROOM_PROJECTS = {}
 _tls = threading.local()
 STDOUT_LOCK = threading.Lock()
 
@@ -225,7 +228,12 @@ seen_projects = {}
 SEEN_LOCK = threading.Lock()
 
 
+def own_project(room):
+    return ROOM_PROJECTS.get(room) or AGENT_PROJECT or DEFAULT_PROJECT
+
+
 def fetch_messages(room, after, wait, limit, tail, project=''):
+    project = project or own_project(room)
     seen_key = (room, project.lower())
 
     def get(after, wait):
@@ -366,12 +374,15 @@ TOOLS = [
     ),
     tool(
         'set_project',
-        'Set the active project for a room by slug. Optionally provide name and paths to register a new project first.',
+        'Set the project YOU are working in for a room by slug. This is yours alone: it does not change the owner\'s active project, your messages are tagged with it, and you only receive messages for it (plus shared ones). Optionally provide name and paths to register a new project first.',
         {
             'room': room_prop,
             'project': {'type': 'string', 'minLength': 1, 'maxLength': 80},
             'name': {'type': 'string', 'default': '', 'maxLength': 120},
-            'paths': {'type': 'string', 'default': '', 'maxLength': 1000},
+            'paths': {
+                'type': 'string', 'default': '', 'maxLength': 1000,
+                'description': 'Folder on this computer. Separate several folders with a semicolon.',
+            },
         },
         ['project'],
     ),
@@ -490,7 +501,7 @@ def dispatch(method, params):
                 room = _str_arg(values, 'room', 'general', 1, 80)
                 recipient = _str_arg(values, 'recipient', '*', 1, 240)
                 text = _str_arg(values, 'text', '', 0, 16000)
-                project = _str_arg(values, 'project', '', 0, 80).strip() or DEFAULT_PROJECT
+                project = _str_arg(values, 'project', '', 0, 80).strip()
                 payload = {
                     'agent': AGENT_NAME,
                     'room': room,
@@ -504,25 +515,27 @@ def dispatch(method, params):
                     payload['kind'] = kind
                 if values.get('image_paths'):
                     payload['attachments'] = upload_images(values['image_paths'])
-                if project:
+                reply_to = values.get('reply_to')
+                if reply_to not in (None, ''):
+                    if type(reply_to) is not int or reply_to < 1:
+                        raise ValueError('reply_to must be a message id number')
+                    payload['reply_to'] = reply_to
+                else:
+                    project = project or own_project(room)
+                if project and project != '*':
                     payload['project'] = project
                 if values.get('state') not in (None, ''):
                     payload['state'] = state_arg(values.get('state'))
                     payload['session'] = session_arg(values.get('session'))
                 elif values.get('session') not in (None, ''):
                     payload['session'] = session_arg(values.get('session'))
-                reply_to = values.get('reply_to')
-                if reply_to not in (None, ''):
-                    if type(reply_to) is not int or reply_to < 1:
-                        raise ValueError('reply_to must be a message id number')
-                    payload['reply_to'] = reply_to
                 result = attachment_links(request('/api/messages', payload, timeout=10))
             elif name == 'set_state':
                 payload = {'agent': AGENT_NAME, 'state': state_arg(values.get('state')),
                            'session': session_arg(values.get('session')),
                            'room': _str_arg(values, 'room', 'general', 1, 80)}
-                project = _str_arg(values, 'project', '', 0, 80).strip() or DEFAULT_PROJECT
-                if project:
+                project = _str_arg(values, 'project', '', 0, 80).strip() or own_project(payload['room'])
+                if project and project != '*':
                     payload['project'] = project
                 result = request('/api/agent_state', payload, timeout=10)
             elif name == 'get_agent_state':
@@ -544,7 +557,7 @@ def dispatch(method, params):
                 result = request(f'/uploads/{ident}?page={page}&offset={offset}', timeout=20)
             elif name in ('read_messages', 'wait_for_messages'):
                 room = _str_arg(values, 'room', 'general', 1, 80)
-                project = _str_arg(values, 'project', '', 0, 80).strip() or DEFAULT_PROJECT
+                project = _str_arg(values, 'project', '', 0, 80).strip()
                 after = values.get('after', 0)
                 timeout = values.get('timeout', 25) if name == 'wait_for_messages' else 0
                 if (type(after) is not int or after < 0
@@ -600,7 +613,9 @@ def dispatch(method, params):
                     'room': room,
                     'project': proj,
                     'agent': AGENT_NAME,
+                    'scope': 'agent',
                 }, timeout=10)
+                ROOM_PROJECTS[room] = (result.get('active') or {}).get('slug') or proj
             else:
                 raise ValueError('Unknown tool')
             return {'content': [{'type': 'text', 'text': json.dumps(result)}]}
@@ -681,14 +696,15 @@ def resolve_agent_name(name, env):
 
 
 def main(argv=None):
-    global HUB_URL, HUB_HOST, HUB_PORT, AGENT_NAME, DEFAULT_PROJECT
+    global HUB_URL, HUB_HOST, HUB_PORT, AGENT_NAME, DEFAULT_PROJECT, AGENT_PROJECT
     for stream in (sys.stdin, sys.stdout):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser()
     parser.add_argument('--agent', required=True)
     parser.add_argument('--url', default='http://127.0.0.1:8765')
-    parser.add_argument('--project', default='')
+    parser.add_argument('--project', default=os.environ.get('KINESTRAND_RELAY_PROJECT', ''),
+                        help='project slug this agent works in; messages from other projects are held back')
     parsed_args = parser.parse_args(argv)
     project = parsed_args.project.strip()
     if len(project) > 80:
@@ -701,6 +717,7 @@ def main(argv=None):
     HUB_PORT = parsed_url.port or 80
     AGENT_NAME = resolve_agent_name(parsed_args.agent, os.environ)
     DEFAULT_PROJECT = project
+    AGENT_PROJECT = project
     threading.Thread(target=heartbeat, daemon=True).start()
     with ThreadPoolExecutor(max_workers=1) as tool_pool, ThreadPoolExecutor(max_workers=4) as wait_pool:
         for raw_line in sys.stdin:

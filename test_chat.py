@@ -54,6 +54,8 @@ class ChatTest(unittest.TestCase):
         env = dict(os.environ)
         env['KINESTRAND_RELAY_PROJECTS_FILE'] = str(cls.reg_file)
         env['KINESTRAND_RELAY_ALIASES'] = json.dumps({'claudecode': ['aliasagent']})
+        cls.reveal_log = cls.root / 'revealed.txt'
+        env['KINESTRAND_RELAY_REVEAL_SINK'] = str(cls.reveal_log)
         cls.server = subprocess.Popen(
             [sys.executable, str(cls.root / 'server.py'), '--port', str(cls.port)],
             stdout=subprocess.PIPE,
@@ -447,6 +449,7 @@ class ChatTest(unittest.TestCase):
             self.assertIn('<svg', response.read().decode('utf-8'))
         cfg = self.call('/api/config')
         self.assertEqual(cfg['name'], 'Kinestrand Relay')
+        self.assertIs(cfg['reveal'], True)
         self.assertNotIn('codex_icons', cfg)
         with self.assertRaises(HTTPError) as failure:
             self.call('/api/icons/generate', {'what': 'blue triangle'})
@@ -700,6 +703,7 @@ class ChatTest(unittest.TestCase):
         switched = self.call('/api/room/project', {'room': 'projroom', 'project': 'demo-proj', 'agent': 'Owner'})
         self.assertEqual(switched['active']['slug'], 'demo-proj')
         self.assertEqual(switched['active']['paths'], r'C:\Demo')
+        self.assertEqual(switched['active']['folders'], [r'C:\Demo'])
 
         msg = self.call('/api/messages', {'agent': 'Owner', 'room': 'projroom', 'text': 'Working on Demo'})
         self.assertEqual(msg['project'], 'demo-proj')
@@ -707,6 +711,62 @@ class ChatTest(unittest.TestCase):
         fetched = self.call('/api/messages?room=projroom&agent=Codex')
         self.assertEqual(fetched['active_project']['slug'], 'demo-proj')
         self.assertEqual(fetched['messages'][0]['project'], 'demo-proj')
+
+    def test_agent_project_does_not_move_the_room_or_leak_messages(self):
+        room = 'two-projects'
+        for slug in ('proj-a', 'proj-b'):
+            self.call('/api/projects', {'slug': slug, 'name': slug})
+        # The owner works in project A in the web UI.
+        self.call('/api/room/project', {'room': room, 'project': 'proj-a', 'agent': 'Owner'})
+        # An agent working in project B declares it for itself.
+        moved = self.call('/api/room/project', {'room': room, 'project': 'proj-b', 'agent': 'Codex', 'scope': 'agent'})
+        self.assertEqual(moved['active']['slug'], 'proj-b')
+        self.assertEqual(self.call(f'/api/projects?room={room}')['active']['slug'], 'proj-a')
+        with self.assertRaises(HTTPError):
+            self.call('/api/room/project', {'room': room, 'project': 'proj-b', 'agent': 'Owner', 'scope': 'agent'})
+
+        # Owner messages from A are stamped A and stay out of the agent working in B.
+        a = self.call('/api/messages', {'agent': 'Owner', 'room': room, 'project': 'proj-a', 'text': '@Codex fix A'})
+        b = self.call('/api/messages', {'agent': 'Owner', 'room': room, 'project': 'proj-b', 'text': '@Codex fix B'})
+        shared = self.call('/api/messages', {'agent': 'Owner', 'room': room, 'project': 'shared', 'text': '@Codex hello'})
+        page = self.call(f'/api/messages?room={room}&agent=Codex&limit=40')
+        self.assertEqual([m['id'] for m in page['messages']], [b['id'], shared['id']])
+        self.assertEqual(page['directed_from_user'], [b['id'], shared['id']])
+        self.assertEqual(page['other_projects'], {'proj-a': 1})
+        self.assertEqual(page['active_project']['slug'], 'proj-b')
+
+        # The agent's own messages carry its project, not the room's.
+        # Dec 16 routing: an agent send with no project and no reply target is refused, so it never
+        # falls back to the room's project (Dec 19 allowed that fallback; the stricter rule is kept).
+        ChatTest.raw_posts = True
+        try:
+            with self.assertRaises(HTTPError) as refused:
+                self.call('/api/messages', {'agent': 'Codex', 'room': room, 'text': 'on it'})
+            self.assertIn('Project required', refused.exception.read().decode('utf-8'))
+            # The agent's own project (declared with set_project) is a valid home for its post.
+            sent = self.call('/api/messages', {'agent': 'Codex', 'room': room, 'project': 'proj-b', 'text': 'on it'})
+        finally:
+            ChatTest.raw_posts = False
+        self.assertEqual(sent['project'], 'proj-b')
+        # A reply takes the project of the message it answers, even when the sender names another.
+        reply = self.call('/api/messages', {'agent': 'Codex', 'room': room, 'reply_to': b['id'], 'project': 'proj-a', 'text': 'done B'})
+        self.assertEqual(reply['project'], 'proj-b')
+        for bad in (0, 'x', 99999):
+            with self.assertRaises(HTTPError):
+                self.call('/api/messages', {'agent': 'Codex', 'room': room, 'reply_to': bad, 'text': 'no'})
+        # The owner's view is never filtered, and an explicit project=* opts out for an agent.
+        owner_page = self.call(f'/api/messages?room={room}&agent=Owner')
+        self.assertEqual([m['id'] for m in owner_page['messages']], [a['id'], b['id'], shared['id'], sent['id'], reply['id']])
+        self.assertNotIn('other_projects', owner_page)
+        everything = self.call(f'/api/messages?room={room}&agent=Codex&project=*')
+        self.assertEqual(len(everything['messages']), 5)
+        # A reader that names its project per request (hook with --project) gets the same filtering.
+        hook_view = self.call(f'/api/messages?room={room}&agent=Codex&project=proj-a')
+        self.assertEqual([m['id'] for m in hook_view['messages']], [a['id'], shared['id']])
+        # An agent that never declared a project keeps the old behaviour.
+        cast = self.call('/api/messages', {'agent': 'Owner', 'room': room, 'project': 'proj-a', 'text': 'all hands'})
+        self.assertIn(cast['id'], [m['id'] for m in self.call(f'/api/messages?room={room}&agent=Legacy')['messages']])
+        self.assertNotIn(cast['id'], [m['id'] for m in self.call(f'/api/messages?room={room}&agent=Codex')['messages']])
 
     def test_wait_wakes_and_cursor(self):
         with concurrent.futures.ThreadPoolExecutor() as pool:
@@ -915,7 +975,12 @@ class ChatTest(unittest.TestCase):
             )
             self.assertNotIn('isError', set_res)
 
-            homeless = rpc(processes[0], 'tools/call', {'name': 'send_message', 'arguments': {'room': 'mcp', 'text': 'No home'}})
+            # set_project declared Codex's own project, so a post with no project lands there, not in the room's.
+            homed = rpc(processes[0], 'tools/call', {'name': 'send_message', 'arguments': {'room': 'mcp', 'text': 'Own project'}})
+            self.assertNotIn('isError', homed)
+            self.assertEqual(json.loads(homed['content'][0]['text'])['project'], 'kinestrand-relay')
+            # An agent with no project anywhere is still refused.
+            homeless = rpc(processes[1], 'tools/call', {'name': 'send_message', 'arguments': {'room': 'mcp', 'text': 'No home'}})
             self.assertTrue(homeless.get('isError'))
             self.assertIn('Project required', homeless['content'][0]['text'])
 
@@ -931,10 +996,12 @@ class ChatTest(unittest.TestCase):
             received = rpc(processes[1], 'tools/call', {'name': 'read_messages', 'arguments': {'room': 'mcp'}})
             payload = json.loads(received['content'][0]['text'])
             rows = payload['messages']
-            self.assertEqual(rows[0]['agent'], 'Codex')
-            self.assertEqual(rows[0]['text'], 'From Codex')
-            self.assertEqual(rows[0]['project'], 'kinestrand-relay')
-            self.assertEqual(payload['active_project']['slug'], 'kinestrand-relay')
+            self.assertEqual(rows[0]['text'], 'Own project')
+            codex_row = next(r for r in rows if r['text'] == 'From Codex')
+            self.assertEqual(codex_row['agent'], 'Codex')
+            self.assertEqual(codex_row['project'], 'kinestrand-relay')
+            # Codex's set_project is its own: it must not move the room Claude reads in.
+            self.assertEqual(payload['active_project']['slug'], 'shared')
             self.assertTrue(payload['action_required'])
             self.assertEqual(len(payload['directed_from_user']), 1)
             owner_row = next(r for r in rows if r['agent'] == 'Owner')
@@ -1170,6 +1237,137 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(restored['attachments'], sent['attachments'])
         with urlopen(self.url + restored['attachments'][0]['url']) as response:
             self.assertEqual(response.read(), self.image_bytes())
+
+    def revealed_folders(self):
+        if not self.reveal_log.is_file():
+            return []
+        return [line for line in self.reveal_log.read_text(encoding='utf-8').splitlines() if line]
+
+    def test_reveal_opens_only_a_saved_project_folder(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second, tempfile.TemporaryDirectory() as hostile:
+            self.reveal_log.write_text('', encoding='utf-8')
+            paths = first + ';' + second
+            self.call('/api/projects', {'slug': 'reveal-demo', 'name': 'Reveal Demo', 'paths': paths})
+            listed = self.call('/api/projects?room=reveal-room')
+            project = next(item for item in listed['projects'] if item['slug'] == 'reveal-demo')
+            self.assertEqual(project['folders'], [first, second])
+            shared = next(item for item in listed['projects'] if item['slug'] == 'shared')
+            self.assertEqual(shared['folders'], [])
+            suite = next(item for item in listed['projects'] if item['slug'] == 'demo-suite')
+            self.assertEqual(suite['folders'], [r'C:\Projects\demo-suite'])
+            opened = self.call('/api/projects/reveal', {'slug': 'reveal-demo', 'index': 1})
+            self.assertEqual(opened, {'ok': True})
+            self.assertEqual(self.revealed_folders(), [str(Path(second).resolve())])
+            self.call('/api/projects/reveal', {'slug': 'reveal-demo'})
+            self.assertEqual(self.revealed_folders(), [str(Path(second).resolve()), str(Path(first).resolve())])
+            before = self.revealed_folders()
+            for payload in (
+                {'slug': 'reveal-demo', 'index': 0, 'path': hostile},
+                {'slug': 'reveal-demo', 'paths': hostile},
+                {'slug': 'reveal-demo', 'folder': hostile},
+                {'slug': 'missing-proj'},
+                {'slug': 'reveal-demo', 'index': 9},
+                {'slug': 'reveal-demo', 'index': True},
+                {'slug': 'reveal-demo', 'index': '0'},
+            ):
+                with self.subTest(payload=payload):
+                    with self.assertRaises(HTTPError) as error:
+                        self.call('/api/projects/reveal', payload)
+                    self.assertEqual(error.exception.code, 400)
+                    self.assertNotIn(hostile, error.exception.read().decode())
+            self.call('/api/projects', {'slug': 'reveal-empty', 'name': 'No Folder', 'paths': '   '})
+            with self.assertRaises(HTTPError) as error:
+                self.call('/api/projects/reveal', {'slug': 'reveal-empty'})
+            self.assertEqual(error.exception.code, 400)
+            self.assertIn('No folder saved', error.exception.read().decode())
+            note = Path(first) / 'notes.txt'
+            note.write_text('not a folder', encoding='utf-8')
+            self.call('/api/projects', {'slug': 'reveal-file', 'name': 'A File', 'paths': str(note)})
+            with self.assertRaises(HTTPError) as error:
+                self.call('/api/projects/reveal', {'slug': 'reveal-file'})
+            self.assertEqual(error.exception.code, 400)
+            self.call('/api/projects', {'slug': 'reveal-rel', 'name': 'Relative', 'paths': 'notes'})
+            with self.assertRaises(HTTPError) as error:
+                self.call('/api/projects/reveal', {'slug': 'reveal-rel'})
+            self.assertEqual(error.exception.code, 400)
+            with self.assertRaises(HTTPError) as error:
+                self.call('/api/projects/reveal', {'slug': 'reveal-demo'},
+                          {'Content-Type': 'application/json', 'Host': 'evil.example:9'})
+            self.assertEqual(error.exception.code, 403)
+            self.assertEqual(self.revealed_folders(), before)
+            active_name = self.call('/api/projects?room=rename-reveal')['projects']
+            original = next(item['name'] for item in active_name if item['slug'] == 'demo-suite')
+            try:
+                self.call('/api/projects/rename', {'slug': 'demo-suite', 'name': 'Pinned Suite'})
+                with self.assertRaises(HTTPError):
+                    self.call('/api/projects/reveal', {'slug': 'demo-suite'})
+                os.utime(self.reg_file, (time.time() + 5, time.time() + 5))
+                renamed = self.call('/api/projects?room=rename-reveal')
+                self.assertEqual(next(item['name'] for item in renamed['projects'] if item['slug'] == 'demo-suite'), 'Pinned Suite')
+                self.assertEqual(self.revealed_folders(), before)
+            finally:
+                self.call('/api/projects/rename', {'slug': 'demo-suite', 'name': original})
+
+    def test_reveal_is_unavailable_in_cloud_mode(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shutil.copy(Path(__file__).parent / 'server.py', root / 'server.py')
+            shutil.copy(Path(__file__).parent / 'index.html', root / 'index.html')
+            shutil.copytree(Path(__file__).parent / 'cloud', root / 'cloud',
+                            ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            saved = root / 'saved-project'
+            saved.mkdir()
+            sink = root / 'revealed.txt'
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                port = sock.getsockname()[1]
+            env = dict(os.environ)
+            for name in (
+                'KINESTRAND_RELAY_CLOUD', 'KINESTRAND_RELAY_STRIPE_KEY',
+                'KINESTRAND_RELAY_STRIPE_WEBHOOK_SECRET', 'STRIPE_SECRET_KEY',
+            ):
+                env.pop(name, None)
+            env.update({
+                'KINESTRAND_RELAY_CLOUD': '1',
+                'KINESTRAND_RELAY_OWNER': 'Owner',
+                'KINESTRAND_RELAY_REVEAL_SINK': str(sink),
+                'KINESTRAND_RELAY_PROJECTS_FILE': str(root / 'missing.md'),
+            })
+            process = subprocess.Popen(
+                [sys.executable, str(root / 'server.py'), '--port', str(port)],
+                cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            url = f'http://127.0.0.1:{port}'
+
+            def post(path, payload):
+                return urlopen(Request(
+                    url + path, data=json.dumps(payload).encode(),
+                    headers={'Content-Type': 'application/json'},
+                ), timeout=10)
+
+            try:
+                config = None
+                for _ in range(80):
+                    if process.poll() is not None:
+                        out, err = process.communicate(timeout=5)
+                        self.fail((out + err).decode('utf-8', 'replace'))
+                    try:
+                        with urlopen(url + '/api/config', timeout=1) as response:
+                            config = json.load(response)
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+                else:
+                    self.fail('Cloud hub did not start')
+                self.assertIs(config['reveal'], False)
+                json.load(post('/api/projects', {'slug': 'cloud-proj', 'name': 'Cloud Proj', 'paths': str(saved)}))
+                with self.assertRaises(HTTPError) as error:
+                    post('/api/projects/reveal', {'slug': 'cloud-proj', 'path': str(saved)})
+                self.assertEqual(error.exception.code, 404)
+                self.assertFalse(sink.exists())
+            finally:
+                process.terminate()
+                process.communicate(timeout=5)
 
     def test_z_restart_persistence(self):
         sent = self.call('/api/messages', {'agent': 'Owner', 'room': 'durable', 'text': 'Keep this'})
@@ -1570,6 +1768,40 @@ class NeedsMigrationTest(unittest.TestCase):
                     time.sleep(0.1)
             else:
                 shutil.rmtree(root, ignore_errors=True)
+
+class ProjectFolderTests(unittest.TestCase):
+    def test_project_folders_split_saved_paths(self):
+        import server
+        cases = [
+            ('', []),
+            ('   ', []),
+            (r'C:\Projects\demo-suite', [r'C:\Projects\demo-suite']),
+            (r'C:\Demo;D:\Other', [r'C:\Demo', r'D:\Other']),
+            ('C:/Demo;D:/Other', ['C:/Demo', 'D:/Other']),
+            ('/opt/a;/opt/b', ['/opt/a', '/opt/b']),
+            ('/opt/a\n/opt/b', ['/opt/a', '/opt/b']),
+            ('/opt/a:/opt/b', ['/opt/a', '/opt/b']),
+            ('/home/paul/My:Project', ['/home/paul/My:Project']),
+            (r'C:\Demo;; D:\Other ', [r'C:\Demo', r'D:\Other']),
+            (r'C:\Demo;C:\Demo', [r'C:\Demo']),
+            ('/opt/a: /opt/b', ['/opt/a', '/opt/b']),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(server.project_folders(raw), expected)
+
+    def test_open_folder_does_nothing_in_cloud_mode(self):
+        import server
+        sink = Path(tempfile.mkdtemp()) / 'revealed.txt'
+        os.environ['KINESTRAND_RELAY_CLOUD'] = '1'
+        os.environ['KINESTRAND_RELAY_REVEAL_SINK'] = str(sink)
+        try:
+            with self.assertRaises(RuntimeError):
+                server.open_folder(Path('/tmp'))
+            self.assertFalse(sink.exists())
+        finally:
+            os.environ.pop('KINESTRAND_RELAY_CLOUD', None)
+            os.environ.pop('KINESTRAND_RELAY_REVEAL_SINK', None)
 
 
 if __name__ == '__main__':
