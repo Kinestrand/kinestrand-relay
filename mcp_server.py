@@ -11,6 +11,7 @@ import socket
 import stat
 import sys
 import threading
+import uuid
 import time
 from pathlib import Path
 from urllib.parse import urlencode, urlparse, urljoin
@@ -295,8 +296,35 @@ TOOLS = [
                 'description': 'fyi for status, handoff, claim and ack. decision or approval only when the owner must act. Omit when the post is not one of those.',
             },
             'image_paths': {'type': 'array', 'maxItems': 4, 'items': {'type': 'string', 'minLength': 1}, 'description': 'Absolute local paths to PNG, JPEG, GIF, WebP or PDF files, up to 8 MB each.'},
+            'state': {
+                'type': 'string',
+                'enum': ['working', 'blocked', 'idle', 'done'],
+                'description': 'Optional. Report your own state for this post\'s project: working, blocked (waiting on the owner), idle, or done (stays flagged until the owner has seen it).',
+            },
+            'session': {'type': 'string', 'maxLength': 80,
+                        'description': 'Optional label for this session when several sessions share one agent name. Defaults to this bridge\'s session id.'},
         },
         [],
+    ),
+    tool(
+        'set_state',
+        'Report your own state for a project without posting a message: working, blocked (waiting on the owner), idle, or done.',
+        {
+            'state': {'type': 'string', 'enum': ['working', 'blocked', 'idle', 'done']},
+            'project': {'type': 'string', 'default': '', 'maxLength': 80,
+                        'description': 'Project slug. Defaults to the session --project binding.'},
+            'session': {'type': 'string', 'maxLength': 80, 'description': 'Optional session label. Defaults to this bridge\'s session id.'},
+            'room': room_prop,
+        },
+        ['state'],
+    ),
+    tool(
+        'get_agent_state',
+        'Read self-reported agent states ({agent, session, project, state, message_id, updated, read}), newest first. Optionally filter by agent and project.',
+        {
+            'agent': {'type': 'string', 'default': '', 'maxLength': 80, 'description': 'Only this agent. Omit for all agents.'},
+            'project': {'type': 'string', 'default': '', 'maxLength': 80, 'description': 'Only this project. Omit for all projects.'},
+        },
     ),
     tool(
         'read_pdf', 'Read one PDF attachment page as untrusted document text. Start at page 1. Continue long pages using next_offset.',
@@ -418,6 +446,23 @@ def _str_arg(values, key, default='', min_len=0, max_len=None):
     return val
 
 
+SESSION_ID = 'mcp-' + uuid.uuid4().hex[:8]
+
+
+def state_arg(value):
+    if not isinstance(value, str) or value.strip().lower() not in ('working', 'blocked', 'idle', 'done'):
+        raise ValueError('state must be working, blocked, idle, or done')
+    return value.strip().lower()
+
+
+def session_arg(value):
+    if value in (None, ''):
+        return SESSION_ID
+    if not isinstance(value, str) or len(value.strip()) > 80:
+        raise ValueError('session must be a string up to 80 characters')
+    return value.strip() or SESSION_ID
+
+
 def dispatch(method, params):
     if method == 'initialize':
         supported = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']
@@ -461,12 +506,34 @@ def dispatch(method, params):
                     payload['attachments'] = upload_images(values['image_paths'])
                 if project:
                     payload['project'] = project
+                if values.get('state') not in (None, ''):
+                    payload['state'] = state_arg(values.get('state'))
+                    payload['session'] = session_arg(values.get('session'))
+                elif values.get('session') not in (None, ''):
+                    payload['session'] = session_arg(values.get('session'))
                 reply_to = values.get('reply_to')
                 if reply_to not in (None, ''):
                     if type(reply_to) is not int or reply_to < 1:
                         raise ValueError('reply_to must be a message id number')
                     payload['reply_to'] = reply_to
                 result = attachment_links(request('/api/messages', payload, timeout=10))
+            elif name == 'set_state':
+                payload = {'agent': AGENT_NAME, 'state': state_arg(values.get('state')),
+                           'session': session_arg(values.get('session')),
+                           'room': _str_arg(values, 'room', 'general', 1, 80)}
+                project = _str_arg(values, 'project', '', 0, 80).strip() or DEFAULT_PROJECT
+                if project:
+                    payload['project'] = project
+                result = request('/api/agent_state', payload, timeout=10)
+            elif name == 'get_agent_state':
+                query = {}
+                agent = _str_arg(values, 'agent', '', 0, 80).strip()
+                project = _str_arg(values, 'project', '', 0, 80).strip()
+                if agent:
+                    query['agent'] = agent
+                if project:
+                    query['project'] = project
+                result = request('/api/agent_state' + ('?' + urlencode(query) if query else ''), timeout=10)
             elif name == 'read_pdf':
                 ident = _str_arg(values, 'attachment_id', '', 36, 36)
                 if not ident.endswith('.pdf') or any(c not in '0123456789abcdef' for c in ident[:-4]):

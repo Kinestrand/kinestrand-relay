@@ -377,6 +377,13 @@ def init_db():
             db.execute('ALTER TABLE messages ADD COLUMN kind TEXT')
             # Rows already in the inbox were flagged by the old question-mark rule. Clear the ones the new rule rejects.
             reevaluate_viewer_needs(db, OWNER_LABEL)
+        # Self-reported agent states (working, blocked, idle, done), one row per agent, session and project.
+        db.execute('CREATE TABLE IF NOT EXISTS agent_state('
+                   'agent TEXT NOT NULL, session TEXT NOT NULL DEFAULT \'\', project TEXT NOT NULL DEFAULT \'\', '
+                   'state TEXT NOT NULL, message_id INTEGER, updated REAL NOT NULL, read_at REAL, '
+                   'PRIMARY KEY(agent, session, project))')
+        # UI preferences kept on the hub, so phone and desktop show the same settings.
+        db.execute('CREATE TABLE IF NOT EXISTS ui_prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL)')
         if 'name_pinned' not in {r['name'] for r in db.execute('PRAGMA table_info(projects)')}:
             db.execute('ALTER TABLE projects ADD COLUMN name_pinned INTEGER NOT NULL DEFAULT 0')
         sync_registry_projects(db, force=True)
@@ -788,7 +795,8 @@ def message_page(room, after, agent, limit=None, tail=False, include_local_path=
         if tail:
             rows.reverse()
         page = {'messages': rows, 'cursor': rows[-1]['id'] if rows else after,
-                'active_project': active_project_for_room(db, room)}
+                'active_project': active_project_for_room(db, room),
+                'agent_states': agent_states_data(db)}
         if limit is None:
             return page
         # A short page already contains every visible row. Only full pages need a count.
@@ -1129,6 +1137,14 @@ def viewer_need_rows(db, room, viewer):
     """Posts that need this viewer, newest first, each with a short reason. Answered and dismissed posts are left out."""
     done = {r['message_id'] for r in db.execute('SELECT message_id FROM needs_done')}
     pending = {}
+    # A post whose agent reported state=blocked stays in the needs list while that block is current.
+    blocked_ids = set()
+    try:
+        for st in db.execute("SELECT state, message_id FROM agent_state WHERE message_id IS NOT NULL"):
+            if st['state'] == 'blocked':
+                blocked_ids.add(st['message_id'])
+    except sqlite3.OperationalError:
+        pass
     rows = db.execute(
         f'SELECT id,agent,text,created,recipient,project,kind FROM messages '
         f'WHERE room=? AND created>? AND {VISIBLE} ORDER BY id',
@@ -1154,6 +1170,9 @@ def viewer_need_rows(db, room, viewer):
                     answered.add(name)
             continue
         reason = needs_viewer(row, viewer)
+        if (not reason and row['id'] in blocked_ids and str(row['kind'] or '').lower() != 'fyi'
+                and _addressed_to_viewer(row['text'] or '', row['recipient'] or '*', viewer_aliases(viewer))):
+            reason = 'Blocked, needs you'
         if reason:
             item = dict(row)
             item['reason'] = reason
@@ -1492,7 +1511,21 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == '/api/agents':
                 with connect() as db:
                     agents = agents_data(db)
-                self.reply({'agents': agents})
+                    states = agent_states_data(db)
+                self.reply({'agents': agents, 'agent_states': states})
+            elif url.path == '/api/prefs':
+                with connect() as db:
+                    self.reply(prefs_data(db))
+            elif url.path == '/api/agent_state':
+                with connect() as db:
+                    states = agent_states_data(db)
+                want_agent = q.get('agent', [''])[0].strip().lower()
+                want_project = q.get('project', [''])[0].strip().lower()
+                if want_agent:
+                    states = [s for s in states if s['agent'].lower() == want_agent]
+                if want_project:
+                    states = [s for s in states if s['project'].lower() == want_project]
+                self.reply({'agent_states': states})
             elif url.path == '/api/projects':
                 with connect() as db:
                     sync_registry_projects(db, force=False)
@@ -1531,11 +1564,13 @@ class Handler(BaseHTTPRequestHandler):
                                 last_ver = ver
                                 with connect() as db:
                                     agents = agents_data(db)
+                                    states = agent_states_data(db)
                                 payload = {
                                     'messages': rows,
                                     'cursor': after,
                                     'active_project': active,
                                     'agents': agents,
+                                    'agent_states': states,
                                 }
                                 self.wfile.write(('data: ' + json.dumps(payload) + '\n\n').encode('utf-8'))
                                 self.wfile.flush()
@@ -1565,6 +1600,7 @@ class Handler(BaseHTTPRequestHandler):
             '/api/uploads', '/api/knowledge', '/api/work',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
             '/api/projects/merge', '/api/projects/rename',
+            '/api/prefs', '/api/agent_state', '/api/agent_state/seen',
         }
         if path not in valid_paths:
             return self.reply({'error': 'Not found'}, 404)
@@ -1610,6 +1646,20 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == '/api/telegram':
                 return self.reply(telegram_disconnect() if data.get('disconnect') else telegram_connect(data.get('token')))
+
+            if path == '/api/prefs':
+                return self.reply(merge_prefs(data))
+
+            if path == '/api/agent_state/seen':
+                result = mark_state_seen(data)
+                if result['cleared']:
+                    bump_state()
+                return self.reply(result)
+
+            if path == '/api/agent_state':
+                result = set_agent_state(data)
+                bump_state()
+                return self.reply(result)
 
             if path == '/api/work':
                 result = edit_work(data)
@@ -1696,6 +1746,18 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Project must be a string up to 80 characters')
                     project = message_project(db, room, name, text, explicit_project, data.get('reply_to'))
                     kind = message_kind(data.get('kind'))
+                    state = agent_state_value(data.get('state'))
+                    session = session_label(data.get('session'))
+                    paul_first = False
+                    if not is_owner_name(name) and owner_waiting_on(db, room, name, project):
+                        to = _targets(recipient, text)
+                        cited = {int(n) for n in CITED_ID_RE.findall(text)}
+                        answers_owner = bool(cited) and bool(db.execute(
+                            'SELECT 1 FROM messages WHERE room=? AND id IN (%s) AND (lower(agent)=? OR lower(agent)=?) LIMIT 1'
+                            % ','.join('?' * len(cited)), (room, *cited, OWNER_NAME, 'owner')).fetchone())
+                        if not ({OWNER_NAME, 'owner'} & to) and not answers_owner:
+                            # Paul-first: while the owner waits on this agent here, its posts to other agents are FYI.
+                            kind, paul_first = 'fyi', True
                     cur = db.execute(
                         'INSERT INTO messages(room, agent, text, created, recipient, project, attachments, kind) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',
                         (room, name, text, time.time(), recipient, project, json.dumps(attachments), kind),
@@ -1708,6 +1770,11 @@ class Handler(BaseHTTPRequestHandler):
                     if rows:
                         # Tells the poster which number to tag follow-ups with.
                         result['work'] = [f'W-{n}' for n in rows]
+                    if paul_first:
+                        result['paul_first'] = True
+                    if state and not is_owner_name(name):
+                        save_agent_state(db, name, session, project, state, cur.lastrowid)
+                        result['state'] = state
                     db.execute(
                         'INSERT INTO agents(name, seen) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET seen=excluded.seen',
                         (name, time.time()),
@@ -1732,6 +1799,199 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'error': 'Database busy, retry shortly'}, 503)
         except TimeoutError:
             self.reply({'error': 'Request timed out'}, 408, close=True)
+
+
+
+AGENT_STATES = ('working', 'blocked', 'idle', 'done')
+
+
+def agent_state_value(value):
+    """working, blocked, idle, done, or None when omitted. Anything else is refused."""
+    if value is None or value == '':
+        return None
+    if not isinstance(value, str) or value.strip().lower() not in AGENT_STATES:
+        raise ValueError('state must be working, blocked, idle, or done')
+    return value.strip().lower()
+
+
+def session_label(value):
+    if value is None:
+        return ''
+    if not isinstance(value, str) or len(value.strip()) > 80:
+        raise ValueError('session must be a string up to 80 characters')
+    return value.strip()
+
+
+def is_owner_name(name):
+    return str(name or '').strip().lower() in {OWNER_NAME, 'owner'}
+
+
+def _targets(recipient, text):
+    """Lower-case names a post is addressed to by recipient or @mention. Empty for a plain broadcast."""
+    names = {p.strip().lower() for p in str(recipient or '*').split(',') if p.strip() and p.strip() != '*'}
+    for match in MENTION_RE.finditer(str(text or '')):
+        token = match.group(1).rstrip('.,:;!?').lower()
+        if token and token not in ('all', 'everyone'):
+            names.add(token)
+    return names
+
+
+def owner_waiting_on(db, room, agent, project):
+    """True when the owner sent this agent a message in this project that the agent has not answered yet.
+
+    An answer is a later post by the agent in the same project that cites the owner message number,
+    or that is addressed to the owner.
+    """
+    if is_owner_name(agent):
+        return False
+    me = str(agent).strip().lower()
+    owners = {OWNER_NAME, 'owner'}
+    rows = db.execute(
+        'SELECT id, agent, text, recipient FROM messages WHERE room=? AND lower(project)=lower(?) ORDER BY id',
+        (room, project or '')).fetchall()
+    open_ids = set()
+    for row in rows:
+        sender = str(row['agent'] or '').lower()
+        if sender in owners:
+            if me in _targets(row['recipient'], row['text']):
+                open_ids.add(row['id'])
+        elif sender == me and open_ids:
+            cited = {int(n) for n in CITED_ID_RE.findall(row['text'] or '')}
+            if cited & open_ids:
+                open_ids -= cited
+            elif owners & _targets(row['recipient'], row['text']):
+                open_ids.clear()
+    return bool(open_ids)
+
+
+def save_agent_state(db, agent, session, project, state, message_id):
+    now = time.time()
+    db.execute(
+        'INSERT INTO agent_state(agent, session, project, state, message_id, updated, read_at) VALUES(?, ?, ?, ?, ?, ?, NULL) '
+        'ON CONFLICT(agent, session, project) DO UPDATE SET state=excluded.state, message_id=excluded.message_id, '
+        'updated=excluded.updated, read_at=NULL',
+        (agent, session, project or '', state, message_id, now),
+    )
+    return now
+
+
+def agent_states_data(db):
+    """Every reported state, newest first: {agent, session, project, state, message_id, updated, read}."""
+    try:
+        rows = db.execute('SELECT agent, session, project, state, message_id, updated, read_at FROM agent_state '
+                          'ORDER BY updated DESC LIMIT 1000').fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [{'agent': r['agent'], 'session': r['session'], 'project': r['project'], 'state': r['state'],
+             'message_id': r['message_id'], 'updated': r['updated'],
+             'read': r['read_at'] is not None} for r in rows]
+
+
+def mark_state_seen(data):
+    agent = data.get('agent')
+    if not isinstance(agent, str) or not agent.strip():
+        raise ValueError('agent required')
+    project = data.get('project', '')
+    if project is None:
+        project = ''
+    if not isinstance(project, str) or len(project) > 80:
+        raise ValueError('Project must be a string up to 80 characters')
+    message_id = data.get('message_id')
+    if isinstance(message_id, str) and message_id.strip().isdigit():
+        message_id = int(message_id)
+    if message_id is not None and (isinstance(message_id, bool) or not isinstance(message_id, int)):
+        raise ValueError('message_id must be a message id number')
+    session = session_label(data.get('session')) if 'session' in data else None
+    sql = "UPDATE agent_state SET read_at=? WHERE lower(agent)=lower(?) AND lower(project)=lower(?) AND state='done' AND read_at IS NULL"
+    params = [time.time(), agent.strip(), project.strip()]
+    if message_id is not None:
+        sql += ' AND message_id=?'
+        params.append(message_id)
+    if session is not None:
+        sql += ' AND session=?'
+        params.append(session)
+    with connect() as db:
+        changed = db.execute(sql, params).rowcount
+        states = agent_states_data(db)
+    return {'ok': True, 'cleared': changed, 'agent_states': states}
+
+
+def set_agent_state(data):
+    """Record a state without posting a message."""
+    agent = data.get('agent')
+    if not isinstance(agent, str) or not 1 <= len(agent.strip()) <= 80:
+        raise ValueError('Agent name required, up to 80 characters')
+    state = agent_state_value(data.get('state'))
+    if state is None:
+        raise ValueError('state must be working, blocked, idle, or done')
+    session = session_label(data.get('session'))
+    project = data.get('project', '')
+    if project is None:
+        project = ''
+    if not isinstance(project, str) or len(project) > 80:
+        raise ValueError('Project must be a string up to 80 characters')
+    room = data.get('room', 'general')
+    if not isinstance(room, str) or not 1 <= len(room) <= 80:
+        raise ValueError('Room (1-80 characters) required')
+    with connect() as db:
+        project = merged_slug(db, project.strip())
+        if not project:
+            if is_owner_name(agent):
+                project = active_project_for_room(db, room)['slug']
+            else:
+                raise ValueError(PROJECT_REQUIRED)
+        elif not project_exists(db, project):
+            raise ValueError(f'Unknown project: {project}. Use a registered project slug (GET /api/projects).')
+        message_id = data.get('message_id')
+        if message_id is not None and (isinstance(message_id, bool) or not isinstance(message_id, int)):
+            raise ValueError('message_id must be a message id number')
+        if message_id is None:
+            prev = db.execute('SELECT message_id FROM agent_state WHERE agent=? AND session=? AND project=?',
+                              (agent.strip(), session, project)).fetchone()
+            message_id = prev['message_id'] if prev and state == 'done' else None
+        updated = save_agent_state(db, agent.strip(), session, project, state, message_id)
+        db.execute('INSERT INTO agents(name, seen) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET seen=excluded.seen',
+                   (agent.strip(), updated))
+        states = agent_states_data(db)
+    return {'ok': True, 'agent': agent.strip(), 'session': session, 'project': project, 'state': state,
+            'message_id': message_id, 'updated': updated, 'agent_states': states}
+
+
+PREF_KEY_RE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
+
+
+def prefs_data(db):
+    prefs, updated = {}, 0
+    for row in db.execute('SELECT key, value, updated FROM ui_prefs'):
+        try:
+            prefs[row['key']] = json.loads(row['value'])
+        except ValueError:
+            continue
+        updated = max(updated, row['updated'])
+    return {'prefs': prefs, 'updated': updated}
+
+
+def merge_prefs(data):
+    prefs = data.get('prefs')
+    if not isinstance(prefs, dict):
+        raise ValueError('prefs object required')
+    if len(prefs) > 100:
+        raise ValueError('Too many preference keys')
+    now = time.time()
+    with connect() as db:
+        for key, value in prefs.items():
+            if not isinstance(key, str) or not PREF_KEY_RE.match(key):
+                raise ValueError('Preference keys must be 1-64 letters, digits, _, . or -')
+            if value is None:
+                db.execute('DELETE FROM ui_prefs WHERE key=?', (key,))
+                continue
+            encoded = json.dumps(value)
+            if len(encoded) > 32000:
+                raise ValueError('Preference value too large')
+            db.execute('INSERT INTO ui_prefs(key, value, updated) VALUES(?, ?, ?) '
+                       'ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated',
+                       (key, encoded, now))
+        return prefs_data(db)
 
 
 def cloud_mode():

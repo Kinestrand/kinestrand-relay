@@ -888,7 +888,7 @@ class ChatTest(unittest.TestCase):
 
             for p in processes:
                 self.assertIn('protocolVersion', rpc(p, 'initialize', {'protocolVersion': '2025-06-18'}))
-                self.assertEqual(len(rpc(p, 'tools/list')['tools']), 9)
+                self.assertEqual(len(rpc(p, 'tools/list')['tools']), 11)  # 9 + set_state, get_agent_state (2026-12-20)
 
             listener = 'mcp-between-waits'
             self.call('/api/room/project', {'room': listener, 'project': 'demo-suite'})
