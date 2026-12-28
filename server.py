@@ -266,7 +266,6 @@ VISIBLE = """(recipient='*' OR lower(recipient)=lower(?)
     OR instr(',' || lower(recipient) || ',', ',' || lower(?) || ',') > 0 OR lower(agent)=lower(?))"""
 NEEDS_STATE = f'needs {OWNER_LABEL}'
 WORK_STATES = ('open', 'working', 'blocked', NEEDS_STATE, 'shipped')
-NEEDS_SECONDS = 72 * 3600
 # Lines an agent can put in an ordinary message to add or update a work row.
 WORK_NEW_RE = re.compile(r'^WORK:[ \t]*(\S[^\r\n]{0,199}?)[ \t]*\r?$', re.M)
 WORK_SET_RE = re.compile(r'^W-(\d{1,9})[ \t]+(state|eta)[ \t]*:[ \t]*([^\r\n]{0,80}?)[ \t]*\r?$', re.M | re.I)
@@ -394,8 +393,11 @@ def init_db():
                    'PRIMARY KEY(work_id, message_id))')
         if 'kind' not in cols:
             db.execute('ALTER TABLE messages ADD COLUMN kind TEXT')
-            # Rows already in the inbox were flagged by the old question-mark rule. Clear the ones the new rule rejects.
-            reevaluate_viewer_needs(db, OWNER_LABEL)
+        if db.execute('PRAGMA user_version').fetchone()[0] < 1:
+            # Requests used to drop off the list after 72 hours. They now stay until answered, so close the ones already gone.
+            db.execute('INSERT OR IGNORE INTO needs_done(message_id, created) SELECT id, ? FROM messages WHERE created<?',
+                       (time.time(), time.time() - 72 * 3600))
+            db.execute('PRAGMA user_version=1')
         # Self-reported agent states (working, blocked, idle, done), one row per agent, session and project.
         db.execute('CREATE TABLE IF NOT EXISTS agent_state('
                    'agent TEXT NOT NULL, session TEXT NOT NULL DEFAULT \'\', project TEXT NOT NULL DEFAULT \'\', '
@@ -584,7 +586,7 @@ def registry_path():
 def parse_registry_projects(path):
     entries = [
         ('shared', 'Shared / General', ''),
-        ('kinestrand-relay', 'Kinestrand Relay', ''),
+        ('kinestrand-relay', 'Kinestrand Relay', '' if cloud_mode() else str(ROOT)),
     ]
     if path is None or not path.is_file():
         return entries
@@ -781,6 +783,85 @@ def list_projects_data(db, room):
     return projects, active_project_for_room(db, room)
 
 
+# Open agent windows: (agent, session) -> [project, last report, chosen with set_project].
+# project is '' when the folder matches no project and None when an old client did not say.
+# Memory only: every window reports again within ten seconds of a hub restart.
+WINDOWS = {}
+WINDOWS_LOCK = threading.Lock()
+WINDOW_SECONDS = 35
+
+
+def main_checkout(path):
+    """The main folder of a linked git worktree, or None."""
+    for parent in (path, *path.parents):
+        marker = parent / '.git'
+        if marker.is_file():
+            found = re.match(r'gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/]', marker.read_text(encoding='utf-8', errors='replace'))
+            return Path(found[1]) if found else None
+        if marker.exists():
+            return None
+    return None
+
+
+def folder_project(db, folder):
+    """The project whose saved folder holds this one, or ''. A git worktree counts as its main folder."""
+    if cloud_mode() or not isinstance(folder, str) or not 0 < len(folder) <= 1000 or '\x00' in folder:
+        return ''
+    if folder[:2] in ('\\\\', '//') or not Path(folder).is_absolute():
+        return ''
+    saved = [(Path(f), r['slug']) for r in db.execute('SELECT slug, paths FROM projects')
+             for f in project_folders(r['paths'] or '')]
+    extra = load_config().get('folders')  # {"D:\\Copy": "slug"} for folders the project list does not name
+    if isinstance(extra, dict):
+        saved += [(Path(f), merged_slug(db, slug)) for f, slug in extra.items() if isinstance(slug, str)]
+
+    def holder(path):
+        return max(((len(f.parts), slug) for f, slug in saved if path.is_relative_to(f)), default=(0, ''))[1]
+
+    path = Path(folder)
+    found = holder(path)
+    with contextlib.suppress(OSError, ValueError):
+        found = found or holder(path.resolve())
+        main = None if found else main_checkout(path)
+        found = found or (holder(main) if main else '')
+    return found
+
+
+def report_window(db, agent, data):
+    """Record which project an open agent window works in. Returns (project, changed).
+
+    set_project wins until the window closes. Otherwise the window's folder decides.
+    """
+    known = 'folder' in data or 'project' in data
+    session, chosen = session_label(data.get('session')), data.get('project')
+    chosen = merged_slug(db, chosen.strip()) if isinstance(chosen, str) and 0 < len(chosen) <= 80 else ''
+    if chosen and not project_exists(db, chosen):
+        chosen = ''
+    key, now = (agent.lower(), session), time.time()
+    folder = '' if chosen else folder_project(db, data.get('folder'))
+    with WINDOWS_LOCK:
+        for old in [k for k, w in WINDOWS.items() if now - w[1] >= WINDOW_SECONDS]:
+            del WINDOWS[old]
+        before = WINDOWS.get(key)
+        kept = before[0] if before and before[2] else ''
+        project = (chosen or kept or folder) if known else None
+        WINDOWS[key] = [project, now, bool(chosen or kept)]
+    changed = before is None or before[0] != project
+    if changed and folder and session:
+        # This agent keeps one window per project, so a single saved project for its name would be wrong.
+        db.execute('DELETE FROM agent_project WHERE agent=?', (agent,))
+    return project or '', changed
+
+
+def window_projects(agent):
+    """Projects this agent has a window open in. Empty when none, or when an old client did not say."""
+    name, now = agent.lower(), time.time()
+    names = {name, *(k for k, other in ALIASES.items() if name in other)}
+    with WINDOWS_LOCK:
+        live = [w[0] for (who, _), w in WINDOWS.items() if who in names and now - w[1] < WINDOW_SECONDS]
+    return [] if None in live else sorted({p for p in live if p})
+
+
 def agent_project_slug(db, room, agent):
     """The project this agent declared for itself in this room, or '' when it never did."""
     if not agent:
@@ -789,15 +870,15 @@ def agent_project_slug(db, room, agent):
     return row['project'] if row else ''
 
 
-def active_project_for_room(db, room, agent=None):
-    """The room's active project, or the agent's own project when it declared one.
+def active_project_for_room(db, room, agent=None, project=''):
+    """The given project, else the agent's own project when it declared one, else the room's active project.
 
     The room value is shared by everyone and follows whatever the owner picked in the web UI.
     An agent that works in a different project declares its own, so it neither moves the room
     nor inherits it.
     """
     state = db.execute('SELECT project, updated_by, updated FROM room_state WHERE room=?', (room,)).fetchone()
-    own = agent_project_slug(db, room, agent)
+    own = project or agent_project_slug(db, room, agent)
     slug = own or (state['project'] if state and state['project'] else 'shared')
     project = db.execute('SELECT slug, name, paths FROM projects WHERE slug=? COLLATE NOCASE', (slug,)).fetchone()
     active = annotate_project(project) if project else {'slug': slug, 'name': slug, 'paths': '', 'folders': []}
@@ -809,7 +890,7 @@ def active_project_for_room(db, room, agent=None):
 def agents_data(db):
     rows = [dict(r) for r in db.execute('SELECT * FROM agents ORDER BY name')]
     now = time.time()
-    return [{**r, 'online': now - r['seen'] < 35} for r in rows]
+    return [{**r, 'online': now - r['seen'] < 35, 'projects': window_projects(r['name'])} for r in rows]
 
 
 def resolve_recipient(db, recipient, text):
@@ -863,6 +944,7 @@ def resolve_recipient(db, recipient, text):
 EVERYONE_RE = re.compile(r'(?<![\w@.-])@(?:all|everyone)(?![\w-]|\.+[\w-])', re.IGNORECASE)
 # A message number cited in text, like "Re #1234". W-12 work tags and #channel words do not match.
 CITED_ID_RE = re.compile(r'(?<![\w#/&-])#(\d{1,9})(?![\w])')
+CITED_SECONDS = 7 * 86400
 PROJECT_REQUIRED = ('Project required: pass project=<slug> for a new topic, or reply_to=<message id> '
                     'so the reply lands in the project of the message it answers.')
 
@@ -873,14 +955,16 @@ def project_exists(db, slug):
                 or db.execute('SELECT 1 FROM messages WHERE lower(project)=lower(?) LIMIT 1', (slug,)).fetchone())
 
 
-def message_project(db, room, sender, text, explicit, reply_to):
+def message_project(db, room, sender, text, explicit, reply_to, window=''):
     """Pick the project a new message belongs to.
 
     1. reply_to names the message being answered: its project wins, even over an explicit project.
-    2. Otherwise, for an agent, the first #id cited in the text when that message is in this room.
+    2. Otherwise, for an agent, the first #id cited in the text when that is a message from the last week.
        A cited message wins over the project the agent named or defaulted to (Dec 27 decision).
+       Older numbers are issue and pull request numbers ("#38"), not messages being answered.
     3. Otherwise the project the sender named. The owner keeps this ahead of any cited #id.
-    4. Otherwise, only for the owner, the room's active project (the one open in the web page).
+    4. Otherwise, for an agent, the project its window is open in.
+    5. Otherwise, only for the owner, the room's active project (the one open in the web page).
     An agent post with none of these is refused, so it can never inherit someone else's project.
     """
     if reply_to not in (None, ''):
@@ -898,7 +982,8 @@ def message_project(db, room, sender, text, explicit, reply_to):
     if explicit and owner:
         return explicit
     for match in CITED_ID_RE.finditer(text or ''):
-        row = db.execute('SELECT project FROM messages WHERE id=? AND room=?', (int(match.group(1)), room)).fetchone()
+        row = db.execute('SELECT project FROM messages WHERE id=? AND room=? AND created>?',
+                         (int(match.group(1)), room, time.time() - CITED_SECONDS)).fetchone()
         if row and row['project']:
             return merged_slug(db, row['project'])
         break  # only the first cited id counts
@@ -906,6 +991,9 @@ def message_project(db, room, sender, text, explicit, reply_to):
         return explicit
     if owner:
         return active_project_for_room(db, room)['slug']
+    window = merged_slug(db, window.strip()) if isinstance(window, str) else ''
+    if window and project_exists(db, window):
+        return window
     raise ValueError(PROJECT_REQUIRED)
 
 
@@ -939,8 +1027,10 @@ def message_page(room, after, agent, limit=None, tail=False, include_local_path=
         if tail:
             rows.reverse()
         page = {'messages': rows, 'cursor': rows[-1]['id'] if rows else after,
-                'active_project': active_project_for_room(db, room, agent),
-                'agent_states': agent_states_data(db)}
+                # An agent is told its own project, never the one the owner happens to have open.
+                'active_project': active_project_for_room(db, room, agent, '' if is_owner_name(agent) else mine),
+                'agent_states': [s for s in agent_states_data(db) if not mine or is_owner_name(agent)
+                                 or s['project'].lower() in (mine.lower(), 'shared', '')]}
         if held:
             page['other_projects'] = held
         if limit is None:
@@ -1073,40 +1163,6 @@ def apply_work_lines(db, room, name, project, text, message_id):
 
 
 MESSAGE_KINDS = {'decision', 'approval', 'fyi'}
-_FENCE_RE = re.compile(r'```.*?```', re.S)
-_CODE_RE = re.compile(r'`[^`\n]*`')
-_QUOTE_LINE_RE = re.compile(r'^[ \t]*>[^\n]*', re.M)
-_QUOTED_RE = re.compile(r'"(?:[^"\\]|\\.)*"|“[^”]*”')
-_URL_RE = re.compile(r'https?://\S+')
-_NEGATED_RE = re.compile(
-    r'\bno\b(?:[^.?\n])*?\bwithout your (?:yes|approval|input|decision|call|ok)\b\??'
-    r'|\bwithout your (?:yes|approval|input|decision|call|ok)\b\??'
-    r'|\buntil you say\b'
-    r"|\b(?:nothing(?: from [\w.-]+)? needs|(?:do not|does not|don't|doesn't|won't|no longer) need)"
-    r"\s+your\s+(?:answer|decision|approval|input|yes|ok|call)\b"
-    r"|\b(?:no one is|nobody is|isn't|aren't|not) waiting (?:on|for) you\b"
-    r'|\bif you want\b',
-    re.I)
-_REQUEST_RE = re.compile(
-    r'\b(?:please\s+(?:reply|answer|decide|confirm|approve|advise|choose)'
-    r'|needs?\s+your\s+(?:answer|decision|approval|input|yes|ok|call)'
-    r'|your\s+(?:call|decision|approval|input|choice)'
-    r'|do\s+you\s+(?:want|confirm|approve)'
-    r'|should\s+(?:i|we)\b'
-    r'|(?:can|could)\s+you\b'
-    r'|waiting\s+(?:on|for)\s+you'
-    r'|reply\s+needed)\b',
-    re.I)
-_AGENT_LIKE_RE = re.compile(r'[A-Z](?:[a-z0-9_.-]*[a-z][A-Za-z0-9_.-]*)')
-_STOP_VOCATIVE = {
-    'yes', 'no', 'ok', 'okay', 'thanks', 'thank', 'please', 'also', 'and', 'but', 'so', 'wait',
-    'hey', 'hi', 'hello', 'oh', 'well', 'right', 'sure', 'now', 'then', 'here', 'there', 'this',
-    'that', 'note', 'status', 'update', 'done', 'shipped', 'fyi', 'heads', 'quick', 'just',
-    'maybe', 'sorry', 'great', 'good', 'nice', 'wow', 'ah', 'hmm', 'meanwhile', 'instead',
-    'otherwise', 'today', 'tomorrow', 'yesterday', 'morning', 'afternoon', 'evening', 'if',
-    'when', 'after', 'before', 'still', 'not', 'all', 'everyone', 'the', 'it', 'we', 'you',
-    'board', 'build', 'test', 'tests', 'ship', 'merge', 'deploy', 'restart',
-}
 
 
 def _col(msg, key):
@@ -1138,50 +1194,6 @@ def message_kind(value):
     return kind
 
 
-def _ask_text(text):
-    """Drop quotes, code, URLs, and negated approval lines before looking for a real ask."""
-    text = text.replace('\r\n', '\n').replace('\r', '\n')
-    text = _FENCE_RE.sub(' ', text)
-    text = _CODE_RE.sub(' ', text)
-    text = _QUOTE_LINE_RE.sub(' ', text)
-    text = _QUOTED_RE.sub(' ', text)
-    text = _URL_RE.sub(' ', text)
-    return _NEGATED_RE.sub(' ', text)
-
-
-def _mention_party(name, names):
-    low = name.lower().strip('.')
-    if low in names:
-        return 'viewer'
-    if low in {'all', 'everyone'}:
-        return None
-    return 'other'
-
-
-def _governing_party(segment, names):
-    """Who a question or request is spoken to: the viewer, another agent, or nobody named."""
-    marks = []
-    lead = re.match(r'\s*@([A-Za-z0-9_.-]{1,80})\b', segment)
-    if lead:
-        party = _mention_party(lead.group(1), names)
-        if party:
-            marks.append((lead.start(1), party))
-    for match in re.finditer(r'(?<![A-Za-z0-9_.@])@([A-Za-z0-9_.-]{1,80})\s*[,:]', segment):
-        party = _mention_party(match.group(1), names)
-        if party:
-            marks.append((match.start(1), party))
-    for match in re.finditer(r'(?<![A-Za-z0-9_.@])([A-Za-z][\w.-]{1,79})\s*[,:]', segment):
-        name = match.group(1)
-        low = name.lower()
-        if low in _STOP_VOCATIVE or not _AGENT_LIKE_RE.fullmatch(name):
-            continue
-        marks.append((match.start(1), 'viewer' if low in names else 'other'))
-    if not marks:
-        return None
-    marks.sort()
-    return marks[-1][1]
-
-
 def _addressed_to_viewer(text, recipient, names):
     targets = [part.strip().lower() for part in (recipient or '*').split(',') if part.strip()]
     if any(name in targets for name in names):
@@ -1202,99 +1214,40 @@ def _needs_line(text, names):
     return False
 
 
-def _question_for_viewer(text, names):
-    for match in re.finditer(r'[^?\n]*\?', text):
-        if _governing_party(match.group(0), names) != 'other':
-            return True
-    return False
-
-
-def _request_for_viewer(text, names):
-    for part in re.split(r'\n|(?<=[.!])\s+', text):
-        if _REQUEST_RE.search(part) and _governing_party(part, names) != 'other':
-            return True
-    return False
-
-
 def needs_viewer(msg, viewer):
-    """Short reason this post needs the viewer, or '' when it does not.
+    """Why this post is on the viewer's "Needs you" list, or '' when it is not.
 
-    decision and approval always need the viewer. fyi never does.
-    With no kind, the post must address the viewer and ask them something.
-    A Needs line counts. A question or request spoken to another agent does not.
-    "without your yes", "until you say", and "if you want" do not.
-    A question mark inside a quote, a code span, or a URL does not.
+    One rule: the sender asked. That is kind=decision, kind=approval, or a line starting "Needs <viewer>:".
+    Wording is never guessed at. A decision or approval sent only to other agents is theirs, not the viewer's.
     """
-    sender = str(_col(msg, 'agent') or '')
     names = viewer_aliases(viewer)
-    if sender.lower() in names:
-        return ''
     kind = str(_col(msg, 'kind') or '').strip().lower()
-    if kind == 'fyi':
+    if str(_col(msg, 'agent') or '').lower() in names or kind == 'fyi':
         return ''
-    if kind == 'decision':
-        return 'Decision'
-    if kind == 'approval':
-        return 'Approval'
-    text = str(_col(msg, 'text') or '')
+    text, recipient = str(_col(msg, 'text') or ''), str(_col(msg, 'recipient') or '*')
     if _needs_line(text, names):
         return 'Needs you'
-    if not _addressed_to_viewer(text, str(_col(msg, 'recipient') or '*'), names):
-        return ''
-    cleaned = _ask_text(text)
-    if _question_for_viewer(cleaned, names):
-        return 'Question for you'
-    if _request_for_viewer(cleaned, names):
-        return 'Request for you'
+    if kind in ('decision', 'approval') and (recipient == '*' or _addressed_to_viewer(text, recipient, names)):
+        return kind.capitalize()
     return ''
 
 
-def legacy_needs_viewer(text, recipient, viewer):
-    """Previous inbox rule. An upgrade uses it to find rows that should no longer be flagged."""
-    me = re.escape(viewer)
-    mention = re.search(rf'(?<![A-Za-z0-9_.-])@{me}(?![A-Za-z0-9_-])', text or '', re.I)
-    opening = re.search(rf'^(?:[\w.-]+:\s*)?@?{me}[,:]', text or '', re.I)
-    marker = re.search(rf'^Needs {me}:', text or '', re.I | re.M)
-    targets = [part.strip().lower() for part in (recipient or '*').split(',')]
-    asked = viewer.lower() in targets or bool(mention) or bool(opening)
-    body = re.sub(r'https?://\S+', '', text or '')
-    return bool(marker or (asked and '?' in body))
-
-
-def reevaluate_viewer_needs(db, viewer):
-    """Unflag recent rows the old rule listed and the new rule does not. Never deletes messages."""
-    horizon = time.time() - NEEDS_SECONDS
-    now = time.time()
-    rows = db.execute(
-        'SELECT id, agent, text, recipient, kind FROM messages WHERE created>?',
-        (horizon,),
-    )
-    for row in rows:
-        if (row['agent'] or '').lower() == viewer.lower():
-            continue
-        if legacy_needs_viewer(row['text'], row['recipient'], viewer) and not needs_viewer(row, viewer):
-            db.execute(
-                'INSERT OR IGNORE INTO needs_done(message_id, created) VALUES(?, ?)',
-                (row['id'], now),
-            )
-
-
 def viewer_need_rows(db, room, viewer):
-    """Posts that need this viewer, newest first, each with a short reason. Answered and dismissed posts are left out."""
+    """Posts that need this viewer, newest first, each with a short reason. A post stays until answered or dismissed."""
     done = {r['message_id'] for r in db.execute('SELECT message_id FROM needs_done')}
     pending = {}
     # A post whose agent reported state=blocked stays in the needs list while that block is current.
     blocked_ids = set()
     try:
-        for st in db.execute("SELECT state, message_id FROM agent_state WHERE message_id IS NOT NULL"):
-            if st['state'] == 'blocked':
-                blocked_ids.add(st['message_id'])
+        blocked_ids.update(r[0] for r in db.execute(
+            "SELECT message_id FROM agent_state WHERE state='blocked' AND read_at IS NULL AND message_id IS NOT NULL"))
     except sqlite3.OperationalError:
         pass
     rows = db.execute(
-        f'SELECT id,agent,text,created,recipient,project,kind FROM messages '
-        f'WHERE room=? AND created>? AND {VISIBLE} ORDER BY id',
-        (room, time.time() - NEEDS_SECONDS, viewer, viewer, viewer))
+        f'SELECT id,agent,text,created,recipient,project,kind FROM messages WHERE room=? AND {VISIBLE} '
+        f"AND (kind IN ('decision','approval') OR lower(agent)=lower(?) OR text LIKE '%needs %:%' "
+        f"OR id IN ({','.join(map(str, blocked_ids)) or 'NULL'})) ORDER BY id",
+        (room, viewer, viewer, viewer, viewer))
     for row in rows:
         text, sender = row['text'] or '', row['agent'] or ''
         to = [p.strip().lower() for p in (row['recipient'] or '*').split(',')]
@@ -1318,7 +1271,7 @@ def viewer_need_rows(db, room, viewer):
         reason = needs_viewer(row, viewer)
         if (not reason and row['id'] in blocked_ids and str(row['kind'] or '').lower() != 'fyi'
                 and _addressed_to_viewer(row['text'] or '', row['recipient'] or '*', viewer_aliases(viewer))):
-            reason = 'Blocked, needs you'
+            reason = 'Needs you'
         if reason:
             item = dict(row)
             item['reason'] = reason
@@ -1376,6 +1329,8 @@ def edit_work(data):
             raise ValueError('Message number required')
         with connect() as db:
             db.execute('INSERT OR REPLACE INTO needs_done(message_id,created) VALUES(?,?)', (data['dismiss'], now))
+            db.execute("UPDATE agent_state SET read_at=? WHERE message_id=? AND state='blocked' AND read_at IS NULL",
+                       (now, data['dismiss']))
         return {'dismissed': data['dismiss']}
     limits = {'title': 200, 'owner': 80, 'due': 16, 'eta': 16, 'state': max(20, len(NEEDS_STATE))}
     fields = {k: data[k] for k in limits if k in data}
@@ -1897,7 +1852,10 @@ class Handler(BaseHTTPRequestHandler):
                     row = db.execute('SELECT slug, name, paths FROM projects WHERE lower(slug)=lower(?)', (proj,)).fetchone()
                     if not row:
                         raise ValueError(f'Unknown project: {proj}')
-                    if agent_scope:
+                    if agent_scope and data.get('session'):
+                        # One window of an agent that has several. The others keep their own projects.
+                        report_window(db, who, {'session': data['session'], 'project': row['slug']})
+                    elif agent_scope:
                         # An agent moving between projects must not move the room or the owner's page.
                         db.execute(
                             """
@@ -1914,7 +1872,7 @@ class Handler(BaseHTTPRequestHandler):
                             """,
                             (room, row['slug'], who, now),
                         )
-                    active = active_project_for_room(db, room, who if agent_scope else None)
+                    active = active_project_for_room(db, room, who if agent_scope else None, row['slug'] if agent_scope else '')
                 bump_state()
                 return self.reply({'active': active})
 
@@ -1947,7 +1905,7 @@ class Handler(BaseHTTPRequestHandler):
                         explicit_project = ''
                     if not isinstance(explicit_project, str) or len(explicit_project) > 80:
                         raise ValueError('Project must be a string up to 80 characters')
-                    project = message_project(db, room, name, text, explicit_project, data.get('reply_to'))
+                    project = message_project(db, room, name, text, explicit_project, data.get('reply_to'), data.get('window_project'))
                     kind = message_kind(data.get('kind'))
                     state = agent_state_value(data.get('state'))
                     session = session_label(data.get('session'))
@@ -1975,6 +1933,9 @@ class Handler(BaseHTTPRequestHandler):
                         result['work'] = [f'W-{n}' for n in rows]
                     if paul_first:
                         result['paul_first'] = True
+                    if not kind and not is_owner_name(name) and '?' in text and {OWNER_NAME, 'owner'} & _targets(recipient, text):
+                        result['hint'] = (f'{OWNER_LABEL} only sees a request under "Needs you" when kind is decision or approval. '
+                                          'If this needs an answer, post it again with kind set.')
                     if state and not is_owner_name(name):
                         save_agent_state(db, name, session, project, state, cur.lastrowid)
                         result['state'] = state
@@ -1991,8 +1952,9 @@ class Handler(BaseHTTPRequestHandler):
                         'INSERT INTO agents(name, seen) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET seen=excluded.seen',
                         (name, time.time()),
                     )
-                    result = {'ok': True}
-                    should_bump = was_offline
+                    project, moved = report_window(db, name, data)
+                    result = {'ok': True, 'project': project}
+                    should_bump = was_offline or moved
             if should_bump:
                 bump_state()
             self.reply(result)
@@ -2105,7 +2067,7 @@ def mark_state_seen(data):
     if message_id is not None and (isinstance(message_id, bool) or not isinstance(message_id, int)):
         raise ValueError('message_id must be a message id number')
     session = session_label(data.get('session')) if 'session' in data else None
-    sql = "UPDATE agent_state SET read_at=? WHERE lower(agent)=lower(?) AND lower(project)=lower(?) AND state='done' AND read_at IS NULL"
+    sql = "UPDATE agent_state SET read_at=? WHERE lower(agent)=lower(?) AND lower(project)=lower(?) AND state IN ('done','blocked') AND read_at IS NULL"
     params = [time.time(), agent.strip(), project.strip()]
     if message_id is not None:
         sql += ' AND message_id=?'

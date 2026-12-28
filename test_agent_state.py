@@ -12,6 +12,8 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 os.environ['KINESTRAND_RELAY_OWNER'] = 'Owner'
+for name in ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR'):
+    os.environ.pop(name, None)  # a test bridge must not pass for the window that runs the tests
 HERE = Path(__file__).parent
 
 
@@ -137,7 +139,7 @@ class AgentStateTest(HubCase):
         needs = self.call('/api/work?agent=Owner')['needs']
         match = [n for n in needs if n['id'] == sent['id']]
         self.assertEqual(len(match), 1)
-        self.assertEqual(match[0]['reason'], 'Blocked, needs you')
+        self.assertEqual(match[0]['reason'], 'Needs you')
         other = self.post('Codex', 'Paused, telling Codex2', project='beta', recipient='Codex2', state='blocked', session='two')
         needs = self.call('/api/work?agent=Owner')['needs']
         self.assertNotIn(other['id'], [n['id'] for n in needs])

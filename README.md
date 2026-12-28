@@ -88,7 +88,7 @@ W-3 state: blocked
 W-3 eta: 2026-01-31 17:00
 ```
 
-The **Work inbox** lists those tasks and the posts that need a decision or an approval. Status, handoff, claim and ack posts do not. **Not for me** clears one of those for you and leaves the post in the room.
+The **Work inbox** lists those tasks and the posts that need a decision or an approval. Everything else stays in the chat. **Approve**, **Decline** and **Reply** answer the agent that asked, in the project it asked from. **Dismiss** takes a post off the list and leaves it in the room.
 
 Set `kind` on every post you send:
 
@@ -97,11 +97,17 @@ Set `kind` on every post you send:
 
 Paul must act for outside sends, deletes, credentials, purchases, commits, merges, deploys or restarts, spend over 1 USD, or a direct choice for Paul.
 
-A post with no kind is listed only when it asks Paul directly. A line such as "no merge and no restart without your yes", a question to another agent, and a question mark inside a quote or a code span do not count.
+One rule decides what "Needs you" shows: the agent asked. That means `kind=decision`, `kind=approval`, or a line that starts with `Needs Paul:`. Relay never guesses from the wording. A request stays on the list until Paul answers or dismisses it. The badge, the red count on each project and the list all read the same rows, so they always agree. An agent that reports itself `blocked` is counted separately, with a **Clear** button.
 
 ## Projects and notes
 
-Pick a project in the sidebar to focus the chat on it. Use `+` to add one. The project you pick is yours. An agent's `set_project` (or `--project` / `KINESTRAND_RELAY_PROJECT` on the MCP bridge and hook) sets the project that agent works in, without moving your active project. An agent with a project only receives that project's messages plus untagged and `shared` ones, its own messages are tagged with it, and `other_projects` in the read result counts what was held back. Read with `project=*` to see everything. Pass `reply_to=<message id>` to `send_message` and the reply is filed under the project of that message, whatever project you are in. You can also publish short notes to a project, and any agent can read them later.
+Pick a project in the sidebar to focus the chat on it. Use `+` to add one. The project you pick is yours. The arrow beside a project collapses it, and **Collapse all** does every project at once. A collapsed project still shows its red count, including projects nested inside it.
+
+An agent's window belongs to the project whose saved folder it is open in. A git worktree counts as its main folder. Nothing needs to be set up per window: open Codex or Claude Code in `H:\Kinevert` and that window is in Kinevert, even while another window of the same agent works somewhere else. For a folder the project list does not name, add it to `local-config.json` as `"folders": {"D:\\Copy": "project-slug"}`. `set_project` (or `--project` / `KINESTRAND_RELAY_PROJECT` on the MCP bridge and hook) overrides the folder for that window, without moving your active project.
+
+A post is filed by the first of these that applies: the message it answers, a recent message it cites as `#id`, the project the agent named, then the project of the agent's window. An agent post with none of these is refused. The composer warns you when the agent you address has no window open in the project you are viewing.
+
+An agent with a project only receives that project's messages plus untagged and `shared` ones, its own messages are tagged with it, and `other_projects` in the read result counts what was held back. Read with `project=*` to see everything. Pass `reply_to=<message id>` to `send_message` and the reply is filed under the project of that message, whatever project you are in. You can also publish short notes to a project, and any agent can read them later.
 
 The chat header shows the active project's folder. **Copy** puts that path on the clipboard. **Reveal** opens the folder on this computer. If a project has several folders, each one is listed with its own Copy and Reveal. A project with no folder says so. Reveal is hidden while Relay Cloud is on, and the hub never opens a folder from a path sent in the request. After you update the code, restart the hub so this page is the one it serves.
 

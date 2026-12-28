@@ -220,10 +220,11 @@ class HookTest(unittest.TestCase):
         seen_urls = []
 
         def fake_api(path, payload=None, timeout=3):
-            seen_urls.append(path)
+            if path != '/api/heartbeat':
+                seen_urls.append(path)
             return {'messages': [], 'cursor': 0, 'active_project': {}}
 
-        with patch.object(hook, 'api', fake_api):
+        with patch.object(hook, 'api', fake_api), patch.object(hook, 'WINDOW', None):
             with patch.object(hook, 'PROJECT', '', create=True):
                 hook.fetch(0)
             with patch.object(hook, 'PROJECT', 'proj-a', create=True):

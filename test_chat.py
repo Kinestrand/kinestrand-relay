@@ -20,6 +20,8 @@ from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 
 os.environ['KINESTRAND_RELAY_OWNER'] = 'Owner'  # fixed so the tests do not depend on local config
+for name in ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR'):
+    os.environ.pop(name, None)  # a test bridge must not pass for the window that runs the tests
 
 
 class ChatTest(unittest.TestCase):
@@ -175,8 +177,9 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(self.call('/api/messages?room=other')['messages'], [])
 
     def test_work_rows_threads_and_questions_for_the_viewer(self):
-        def post(agent, text, recipient='*'):
-            return self.call('/api/messages', {'agent': agent, 'room': 'work', 'text': text, 'recipient': recipient})
+        def post(agent, text, recipient='*', kind=None):
+            return self.call('/api/messages', {'agent': agent, 'room': 'work', 'text': text, 'recipient': recipient,
+                                               **({'kind': kind} if kind else {})})
 
         def work():
             return self.call('/api/work?room=work&agent=Owner')
@@ -206,8 +209,8 @@ class ChatTest(unittest.TestCase):
                 self.call('/api/work', bad)
             self.assertEqual(failure.exception.code, 400)
 
-        one = post('Codex', 'Owner, ship it today?')
-        two = post('Codex', 'Which color should it be?', 'Owner')
+        one = post('Codex', 'Owner, ship it today?', kind='approval')
+        two = post('Codex', 'Which color should it be?', 'Owner', 'decision')
         three = post('PeerA', 'Needs Owner: pick a name.')
         post('PeerA', 'Owner, here is the link https://example.com/a?b=1')  # Not a question.
         post('PeerB', 'Anyone seen this?')  # Not to the viewer.
@@ -671,7 +674,7 @@ class ChatTest(unittest.TestCase):
         finally:
             ChatTest.raw_posts = False
 
-    def test_routing_bridge_does_not_fill_in_its_own_project(self):
+    def test_routing_bridge_project_is_only_the_last_resort(self):
         self.call('/api/projects', {'slug': 'route-f', 'name': 'Route F'})
         self.call('/api/projects', {'slug': 'route-g', 'name': 'Route G'})
         proc = subprocess.Popen(
@@ -689,8 +692,7 @@ class ChatTest(unittest.TestCase):
             self.assertNotIn('isError', cited)
             self.assertEqual(json.loads(cited['content'][0]['text'])['project'], 'route-f')
             bare = rpc('tools/call', {'name': 'send_message', 'arguments': {'room': 'routing5', 'text': 'No home'}})
-            self.assertTrue(bare.get('isError'))
-            self.assertIn('Project required', bare['content'][0]['text'])
+            self.assertEqual(json.loads(bare['content'][0]['text'])['project'], 'route-g')
             named = rpc('tools/call', {'name': 'send_message', 'arguments': {
                 'room': 'routing5', 'text': 'New topic', 'project': 'route-g'}})
             self.assertEqual(json.loads(named['content'][0]['text'])['project'], 'route-g')
@@ -1431,12 +1433,17 @@ class ChatTest(unittest.TestCase):
     def _reasons(self, room, viewer='Owner'):
         return {row['id']: row['reason'] for row in self.call(f'/api/work?room={room}&agent={viewer}')['needs']}
 
-    def test_status_denies_a_request(self):
-        room = 'status-denial'
+    def test_only_a_marked_request_is_listed_and_wording_is_never_guessed(self):
+        room = 'one-rule'
         self._post(room, 'Nothing from GrokBot needs your input right now.', 'Owner')
-        self._post(room, "We aren't waiting on you. We don't need your approval.", 'Owner')
-        real = self._post(room, 'Nothing needs your input here. Please confirm the other change.', 'Owner')
-        self.assertEqual(list(self._reasons(room)), [real['id']])
+        asked = self._post(room, 'Owner, should I merge this, or leave it open?', 'Owner')
+        self._post(room, 'Please confirm the other change. I need your approval.', 'Owner')
+        self._post(room, 'Codex, please pick one.', 'Codex2', 'decision')  # Another agent's decision.
+        self.assertEqual(self._reasons(room), {})
+        self.assertIn('kind', asked['hint'])
+        marked = self._post(room, 'Merge this?', 'Owner', 'approval')
+        self.assertNotIn('hint', marked)
+        self.assertEqual(self._reasons(room), {marked['id']: 'Approval'})
 
     def test_reply_clears_only_the_displayed_question(self):
         room = 'question-age'
@@ -1484,32 +1491,24 @@ class ChatTest(unittest.TestCase):
         self._post(room, 'Owner, board is green.\n> should we restart?')
         self.assertEqual(self._reasons(room), {})
 
-    def test_issue_style_question_to_the_viewer_is_flagged(self):
-        room = 'issue-3254'
-        owner_q = self._post(room, '#3254\nOwner, should I merge this, or leave it open?')
-        needs = self._post(room, 'Needs Owner: pick a name.')
-        request = self._post(room, 'Owner, can you confirm the title')
-        paul_q = self._post(room, '#3254\nPaul, should I merge this, or leave it open?')
-        found = self._reasons(room)
-        self.assertEqual(found[owner_q['id']], 'Question for you')
-        self.assertEqual(found[needs['id']], 'Needs you')
-        self.assertEqual(found[request['id']], 'Request for you')
-        self.assertNotIn(paul_q['id'], found)
-        paul = self._reasons(room, 'Paul')
-        self.assertEqual(paul[paul_q['id']], 'Question for you')
-        self.assertNotIn(owner_q['id'], paul)
+    def test_needs_line_names_the_viewer(self):
+        room = 'needs-line'
+        needs = self._post(room, 'Status first.\nNeeds Owner: pick a name.')
+        paul = self._post(room, 'Needs Paul: pick a name.')
+        self.assertEqual(self._reasons(room), {needs['id']: 'Needs you'})
+        self.assertEqual(self._reasons(room, 'Paul'), {paul['id']: 'Needs you'})
 
     def test_reply_clears_the_question_and_keeps_every_message(self):
         room = 'asked-age'
-        question = self._post(room, 'Owner, which folder should this use?', 'Owner')
+        question = self._post(room, 'Owner, which folder should this use?', 'Owner', 'decision')
         status = self._post(room, 'Posted the files. Nothing to decide.', 'Owner', kind='fyi')
-        self.assertEqual(self._reasons(room), {question['id']: 'Question for you'})
+        self.assertEqual(self._reasons(room), {question['id']: 'Decision'})
         self.assertNotIn(status['id'], self._reasons(room))
         self._post(room, 'See #3526 for the screenshots', '*', agent='Owner')
-        self.assertEqual(self._reasons(room), {question['id']: 'Question for you'})
+        self.assertEqual(self._reasons(room), {question['id']: 'Decision'})
         self._post(room, f"Re #{question['id']}: use that folder", 'Codex', agent='Owner')
         self.assertEqual(self._reasons(room), {})
-        again = self._post(room, 'Owner, one more choice?', 'Owner')
+        again = self._post(room, 'Owner, one more choice?', 'Owner', 'decision')
         self._post(room, 'Go ahead.', 'Codex', agent='Owner')
         self.assertEqual(self._reasons(room), {})
         rows = self.call(f'/api/messages?room={room}&agent=Owner')['messages']
@@ -1689,11 +1688,9 @@ class ChatTest(unittest.TestCase):
             self.assertIn('project', tools['read_messages']['inputSchema']['properties'])
             self.assertIn('project', tools['wait_for_messages']['inputSchema']['properties'])
 
-            # The --project binding filters reads only; a send must name its project or the message it answers.
-            default_sent = json.loads(call_tool('send_message', {'room': room, 'project': 'mcp-alpha', 'text': 'Default alpha'})['content'][0]['text'])
-            refused_default = call_tool('send_message', {'room': room, 'text': 'No project named'})
-            self.assertTrue(refused_default.get('isError'))
-            self.assertIn('Project required', refused_default['content'][0]['text'])
+            # A send that names nothing lands in the project this window is bound to, not the owner's open one.
+            default_sent = json.loads(call_tool('send_message', {'room': room, 'text': 'Default alpha'})['content'][0]['text'])
+            self.assertEqual(default_sent['project'], 'mcp-alpha')
 
             override_sent = json.loads(call_tool('send_message', {
                 'room': room, 'project': 'mcp-beta', 'text': 'Explicit beta'})['content'][0]['text'])
@@ -1756,6 +1753,7 @@ class NeedsMigrationTest(unittest.TestCase):
                         (2, 'migrate', 'Codex', '@Owner Codex, can you rerun the failing check?', now, 'Owner', '', '[]'),
                         (3, 'migrate', 'Codex', '#3254\nOwner, should I merge this, or leave it open?', now, '*', '', '[]'),
                         (4, 'migrate', 'PeerA', 'Needs Owner: pick a name.', now, '*', '', '[]'),
+                        (5, 'migrate', 'PeerA', 'Needs Owner: long past.', now - 90 * 3600, '*', '', '[]'),
                     ],
                 )
             with socket.socket() as sock:
@@ -1784,17 +1782,17 @@ class NeedsMigrationTest(unittest.TestCase):
                     return json.load(response)
 
             needs = {row['id']: row['reason'] for row in call('/api/work?room=migrate&agent=Owner')['needs']}
-            self.assertEqual(needs, {3: 'Question for you', 4: 'Needs you'})
+            self.assertEqual(needs, {4: 'Needs you'})
             rows = call('/api/messages?room=migrate&agent=Owner')['messages']
-            self.assertEqual([row['id'] for row in rows], [1, 2, 3, 4])
+            self.assertEqual([row['id'] for row in rows], [1, 2, 3, 4, 5])
             self.assertTrue(all(row['text'] for row in rows))
             with sqlite3.connect(db_path) as db:
                 columns = {info[1] for info in db.execute('PRAGMA table_info(messages)')}
                 done = {row[0] for row in db.execute('SELECT message_id FROM needs_done')}
                 stored = db.execute('SELECT id, text FROM messages ORDER BY id').fetchall()
             self.assertIn('kind', columns)
-            self.assertEqual(done, {1, 2})
-            self.assertEqual([row[0] for row in stored], [1, 2, 3, 4])
+            self.assertEqual(done, {5})
+            self.assertEqual([row[0] for row in stored], [1, 2, 3, 4, 5])
         finally:
             if server is not None and server.poll() is None:
                 server.terminate()
