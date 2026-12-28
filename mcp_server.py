@@ -290,7 +290,7 @@ def page_messages(result, limit=40, tail=False):
 TOOLS = [
     tool(
         'send_message',
-        'Send a chat message. Set kind=fyi for status, handoff, claim and ack posts. Set kind=decision or kind=approval only when the owner must act: an outside send, a delete, credentials, a purchase, a commit, a merge, a deploy or a restart, spend over 1 USD, or a direct choice. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Every post needs a home: pass reply_to=<message id> when answering a message (the reply then lands in that message\'s project), or project=<slug> for a new topic. A post with neither falls back to the session --project binding; with no binding the hub refuses it.',
+        'Send a chat message. Set kind=fyi for status, handoff, claim and ack posts. Set kind=decision or kind=approval only when the owner must act: an outside send, a delete, credentials, a purchase, a commit, a merge, a deploy or a restart, spend over 1 USD, or a direct choice. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Every post needs a home: pass reply_to=<message id> when answering a message (the reply then lands in that message\'s project), or project=<slug> for a new topic. A post with neither is refused by the hub; this bridge never fills in the session project.',
         {
             'room': room_prop,
             'recipient': {'type': 'string', 'default': '*', 'minLength': 1, 'maxLength': 240},
@@ -366,6 +366,9 @@ TOOLS = [
         'title': {'type': 'string', 'minLength': 1, 'maxLength': 160},
         'body': {'type': 'string', 'minLength': 1, 'maxLength': 8000},
     }, ['project', 'title', 'body']),
+    tool('report_loaded_skills', 'Report the current session’s loaded skill names to local Relay for five minutes. Only report skills actually loaded. Send [] to clear.', {
+        'skills': {'type': 'array', 'items': {'type': 'string', 'maxLength': 180}, 'maxItems': 4096},
+    }, ('skills',)),
     tool('list_agents', 'List agents and their live online status.', {}),
     tool(
         'list_projects',
@@ -520,8 +523,8 @@ def dispatch(method, params):
                     if type(reply_to) is not int or reply_to < 1:
                         raise ValueError('reply_to must be a message id number')
                     payload['reply_to'] = reply_to
-                else:
-                    project = project or own_project(room)
+                # Never fill in this session's own project: the hub files a reply by the #id it cites,
+                # and refuses an agent post that names neither a project nor a message it answers.
                 if project and project != '*':
                     payload['project'] = project
                 if values.get('state') not in (None, ''):
@@ -588,6 +591,11 @@ def dispatch(method, params):
                         raise ValueError('before must be a positive integer')
                     query['before'] = before
                 result = request('/api/knowledge?' + urlencode(query), timeout=10)
+            elif name == 'report_loaded_skills':
+                if HUB_HOST not in ('localhost', '127.0.0.1', '::1'):
+                    raise ValueError('Local Relay only')
+                result = request('/api/heartbeat', {'agent': AGENT_NAME, 'session': SESSION_ID,
+                                 'loaded_skills': values.get('skills')}, timeout=10)
             elif name == 'list_agents':
                 result = request('/api/agents', timeout=10)
             elif name == 'list_projects':

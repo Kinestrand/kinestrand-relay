@@ -36,7 +36,7 @@ class McpStateTest(HubCase):
         self.assertIn('reply_to', props)
 
     def test_send_message_forwards_state_and_session(self):
-        _, results = self.mcp([('send_message', {'text': 'On it', 'state': 'working', 'session': 'lane-2'})])
+        _, results = self.mcp([('send_message', {'text': 'On it', 'project': 'alpha', 'state': 'working', 'session': 'lane-2'})])
         err, sent = results[0]
         self.assertFalse(err, sent)
         self.assertEqual(sent['state'], 'working')
@@ -44,9 +44,9 @@ class McpStateTest(HubCase):
         self.assertEqual((row['session'], row['state'], row['message_id']), ('lane-2', 'working', sent['id']))
 
     def test_send_message_default_session_is_stable_and_state_optional(self):
-        _, results = self.mcp([('send_message', {'text': 'plain post'}),
-                               ('send_message', {'text': 'one', 'state': 'working'}),
-                               ('send_message', {'text': 'two', 'state': 'idle'})])
+        _, results = self.mcp([('send_message', {'text': 'plain post', 'project': 'alpha'}),
+                               ('send_message', {'text': 'one', 'project': 'alpha', 'state': 'working'}),
+                               ('send_message', {'text': 'two', 'project': 'alpha', 'state': 'idle'})])
         self.assertFalse(results[0][0])
         self.assertNotIn('state', results[0][1])
         rows = self.states(agent='Codex', project='alpha')

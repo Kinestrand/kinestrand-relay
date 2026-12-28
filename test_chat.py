@@ -551,7 +551,7 @@ class ChatTest(unittest.TestCase):
             self.assertIn('png', res['content'][0]['text'].lower())
 
             send({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {
-                'name': 'send_message', 'arguments': {'room': 'mcpsec', 'text': 'café 🚀 unicode'}}})
+                'name': 'send_message', 'arguments': {'room': 'mcpsec', 'project': 'shared', 'text': 'café 🚀 unicode'}}})
             res2 = recv()['result']
             self.assertFalse(res2.get('isError', False))
             self.assertEqual(json.loads(res2['content'][0]['text'])['text'], 'café 🚀 unicode')
@@ -646,21 +646,57 @@ class ChatTest(unittest.TestCase):
         finally:
             ChatTest.raw_posts = False
 
-    def test_routing_named_project_beats_cited_id_and_cited_id_is_the_fallback(self):
+    def test_routing_agent_cited_id_beats_named_project_and_is_the_fallback(self):
         self.call('/api/projects', {'slug': 'route-c', 'name': 'Route C'})
         self.call('/api/projects', {'slug': 'route-d', 'name': 'Route D'})
         ChatTest.raw_posts = True
         try:
             old = self.call('/api/messages', {'agent': 'Owner', 'room': 'routing2', 'text': 'Old', 'project': 'route-c'})
             named = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing2',
-                                                'text': f'New topic, unlike #{old["id"]}', 'project': 'route-d'})
-            self.assertEqual(named['project'], 'route-d')
+                                                'text': f'Re #{old["id"]}: done', 'project': 'route-d'})
+            self.assertEqual(named['project'], 'route-c')
+            fresh = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing2',
+                                                'text': 'New topic', 'project': 'route-d'})
+            self.assertEqual(fresh['project'], 'route-d')
+            missing = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing2',
+                                                  'text': 'Re #99999999: nothing', 'project': 'route-d'})
+            self.assertEqual(missing['project'], 'route-d')
+            owner = self.call('/api/messages', {'agent': 'Owner', 'room': 'routing2',
+                                                'text': f'Re #{old["id"]}: thanks', 'project': 'route-d'})
+            self.assertEqual(owner['project'], 'route-d')
             cited = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing2', 'text': f'Re #{old["id"]}: done'})
             self.assertEqual(cited['project'], 'route-c')
             work_tag = self.post_error({'agent': 'Codex', 'room': 'routing2', 'text': f'W-{old["id"]} done'})
             self.assertIn('Project required', work_tag)
         finally:
             ChatTest.raw_posts = False
+
+    def test_routing_bridge_does_not_fill_in_its_own_project(self):
+        self.call('/api/projects', {'slug': 'route-f', 'name': 'Route F'})
+        self.call('/api/projects', {'slug': 'route-g', 'name': 'Route G'})
+        proc = subprocess.Popen(
+            [sys.executable, str(self.root / 'mcp_server.py'), '--agent', 'Bound', '--project', 'route-g', '--url', self.url],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            def rpc(method, params={}):
+                proc.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}) + '\n')
+                proc.stdin.flush()
+                return json.loads(proc.stdout.readline())['result']
+            rpc('initialize', {'protocolVersion': '2025-06-18'})
+            asked = self.call('/api/messages', {'agent': 'Owner', 'room': 'routing5', 'text': 'Question', 'project': 'route-f'})
+            cited = rpc('tools/call', {'name': 'send_message', 'arguments': {
+                'room': 'routing5', 'text': f'Re #{asked["id"]}: answer'}})
+            self.assertNotIn('isError', cited)
+            self.assertEqual(json.loads(cited['content'][0]['text'])['project'], 'route-f')
+            bare = rpc('tools/call', {'name': 'send_message', 'arguments': {'room': 'routing5', 'text': 'No home'}})
+            self.assertTrue(bare.get('isError'))
+            self.assertIn('Project required', bare['content'][0]['text'])
+            named = rpc('tools/call', {'name': 'send_message', 'arguments': {
+                'room': 'routing5', 'text': 'New topic', 'project': 'route-g'}})
+            self.assertEqual(json.loads(named['content'][0]['text'])['project'], 'route-g')
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=5)
 
     def test_routing_owner_falls_back_to_open_project_and_agents_are_refused(self):
         self.call('/api/projects', {'slug': 'route-e', 'name': 'Route E'})
@@ -948,7 +984,9 @@ class ChatTest(unittest.TestCase):
 
             for p in processes:
                 self.assertIn('protocolVersion', rpc(p, 'initialize', {'protocolVersion': '2025-06-18'}))
-                self.assertEqual(len(rpc(p, 'tools/list')['tools']), 11)  # 9 + set_state, get_agent_state (2026-12-20)
+                tools = rpc(p, 'tools/list')['tools']
+                self.assertEqual(len(tools), 12)
+                self.assertIn('report_loaded_skills', {tool['name'] for tool in tools})
 
             listener = 'mcp-between-waits'
             self.call('/api/room/project', {'room': listener, 'project': 'demo-suite'})
@@ -975,8 +1013,12 @@ class ChatTest(unittest.TestCase):
             )
             self.assertNotIn('isError', set_res)
 
-            # set_project declared Codex's own project, so a post with no project lands there, not in the room's.
-            homed = rpc(processes[0], 'tools/call', {'name': 'send_message', 'arguments': {'room': 'mcp', 'text': 'Own project'}})
+            # set_project declares Codex's own project for reading, but a post must still name its project or reply_to.
+            undeclared = rpc(processes[0], 'tools/call', {'name': 'send_message', 'arguments': {'room': 'mcp', 'text': 'Own project'}})
+            self.assertTrue(undeclared.get('isError'))
+            self.assertIn('Project required', undeclared['content'][0]['text'])
+            homed = rpc(processes[0], 'tools/call', {'name': 'send_message', 'arguments': {
+                'room': 'mcp', 'project': 'kinestrand-relay', 'text': 'Own project'}})
             self.assertNotIn('isError', homed)
             self.assertEqual(json.loads(homed['content'][0]['text'])['project'], 'kinestrand-relay')
             # An agent with no project anywhere is still refused.
@@ -1512,7 +1554,7 @@ class ChatTest(unittest.TestCase):
             self.assertIn('fyi', send['description'])
             self.assertIn('decision', send['description'])
             sent = rpc('tools/call', {'name': 'send_message', 'arguments': {
-                'room': 'mcp-kind', 'text': 'Ack: claimed the task', 'kind': 'fyi'}})
+                'room': 'mcp-kind', 'project': 'shared', 'text': 'Ack: claimed the task', 'kind': 'fyi'}})
             self.assertNotIn('error', sent)
             body = json.loads(sent['result']['content'][0]['text'])
             self.assertEqual(body['kind'], 'fyi')
@@ -1647,9 +1689,11 @@ class ChatTest(unittest.TestCase):
             self.assertIn('project', tools['read_messages']['inputSchema']['properties'])
             self.assertIn('project', tools['wait_for_messages']['inputSchema']['properties'])
 
-            default_sent = json.loads(call_tool('send_message', {
-                'room': room, 'text': 'Default alpha'})['content'][0]['text'])
-            self.assertEqual(default_sent['project'], 'mcp-alpha')
+            # The --project binding filters reads only; a send must name its project or the message it answers.
+            default_sent = json.loads(call_tool('send_message', {'room': room, 'project': 'mcp-alpha', 'text': 'Default alpha'})['content'][0]['text'])
+            refused_default = call_tool('send_message', {'room': room, 'text': 'No project named'})
+            self.assertTrue(refused_default.get('isError'))
+            self.assertIn('Project required', refused_default['content'][0]['text'])
 
             override_sent = json.loads(call_tool('send_message', {
                 'room': room, 'project': 'mcp-beta', 'text': 'Explicit beta'})['content'][0]['text'])
