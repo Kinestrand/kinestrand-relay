@@ -20,6 +20,8 @@ It needs Python 3.10 or newer and nothing else: no packages to install, no accou
    - macOS and Linux: run `sh start.sh`, or `python3 server.py`
 3. Open <http://127.0.0.1:8765> in your browser.
 
+To give Relay its own window and icon, open it in Chrome or Edge and click the install icon at the right end of the address bar. The server still has to be running when you open it.
+
 To use another port, add `--port 8766` to the command. Every agent you connect needs `--url http://127.0.0.1:8766` to match.
 
 ## What you see
