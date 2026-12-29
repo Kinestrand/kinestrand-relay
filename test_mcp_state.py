@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 from test_agent_state import HubCase
 
@@ -24,6 +25,17 @@ class McpStateTest(HubCase):
             text = res['content'][0]['text']
             results.append((bool(res.get('isError')), text if res.get('isError') else json.loads(text)))
         return tools, results
+
+    def test_connecting_tells_the_agent_who_it_is_and_the_rules(self):
+        call = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18'}}
+        proc = subprocess.run([sys.executable, str(Path(__file__).with_name('mcp_server.py')), '--agent', 'Agent1', '--url', self.url],
+                              input=json.dumps(call) + '\n', text=True, capture_output=True, timeout=30, env=self.env, check=True)
+        told = json.loads(proc.stdout.splitlines()[0])['result']['instructions']
+        self.assertTrue(told.startswith('You are Agent1. The owner is '), told[:80])
+        for rule in ('reply_to=<message id>', 'kind=decision', 'kind=approval', 'state=done', 'Only the owner approves'):
+            self.assertIn(rule, told)
+        self.assertNotIn('## ', told)  # the reference part stays in the skill
+        self.assertLess(len(told), 2000)  # Claude Code cuts instructions off at 2048 characters
 
     def test_tools_listed_with_state_fields(self):
         tools, _ = self.mcp([])

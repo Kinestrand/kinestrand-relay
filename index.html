@@ -90,10 +90,6 @@ button:disabled,#compose button:disabled,#compose #imageButton:disabled{backgrou
 #mentionMenu{position:absolute;bottom:100%;left:0;margin-bottom:6px;background:var(--panel2);border:1px solid var(--line);min-width:220px;max-height:220px;overflow:auto;box-shadow:0 8px 24px var(--menu-shadow);display:none;z-index:20}
 .mention-item{padding:7px 10px;display:flex;align-items:center;gap:8px;cursor:pointer}
 .mention-item:hover,.mention-item.active{background:var(--panel);color:var(--accent)}
-#agents{color:var(--text)}
-.agent{margin:2px 0;padding:4px 6px;border-radius:3px;display:flex;gap:8px;align-items:center;cursor:pointer;min-width:0}
-.agent span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.agent:hover{background:var(--panel2)}
 .dot{width:10px;height:10px;border-radius:50%;border:2px solid currentColor;flex:none;display:inline-block;color:var(--dim2)}
 .dot.online{color:var(--accent);background:currentColor}
 #empty{color:var(--dim);text-align:center;margin:16vh 0}
@@ -150,7 +146,7 @@ aside small{display:block;color:var(--dim2);font-size:11px;margin-top:auto;paddi
 .st-waiting{color:var(--warn)}.st-waiting .dot{background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
 .st-stuck{color:var(--bad)}.st-stuck .dot{background:currentColor;border-radius:1px}
 .st-idle{color:var(--dim)}
-.st-done{color:var(--dim)}.st-done .dot{background:currentColor}
+.st-done{color:var(--warn)}.st-done .dot{background:currentColor}
 .st-silent{color:var(--dim2)}.st-silent .dot{border-style:dotted}
 .rowbtn{display:grid;width:100%;text-align:left;align-items:center;gap:8px;padding:5px 6px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;min-width:0}
 .rowbtn>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -210,17 +206,19 @@ dialog::backdrop{background:var(--backdrop)}
 #work li.none{color:var(--dim);padding:2px 0}
 .ask-card{background:var(--warn-tint);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:var(--r);padding:8px 10px}
 .card-top{display:flex;gap:8px;align-items:center;min-width:0}
-.card-top .status-chip{margin-left:auto}
+.card-top .when{margin-left:auto;color:var(--dim);font-size:calc(12px*var(--ts))}
 .card-ref{color:var(--dim);font-size:calc(12px*var(--ts))}
 .ask{display:block;font:600 calc(15px*var(--ts))/1.35 var(--fd);margin:4px 0 2px;overflow-wrap:anywhere}
 .ask-meta{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:center;color:var(--dim);font-size:calc(12px*var(--ts))}
 .ask-meta button,.row-age button{font-size:calc(11px*var(--ts));padding:1px 8px}
 .ask-meta .grow{margin-left:auto}
 .row-badge{display:inline-block;max-width:100%;padding:0 6px;border:1px solid var(--line);border-radius:var(--r);color:var(--dim);font-size:calc(11px*var(--ts));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;align-self:start}
-.need-text{white-space:pre-wrap;font-size:calc(13px*var(--ts));line-height:1.5;margin:4px 0 6px;cursor:pointer;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;color:var(--text)}
+.need-text{white-space:pre-wrap;font-size:calc(13px*var(--ts));line-height:1.5;margin:4px 0 6px;cursor:pointer;display:-webkit-box;-webkit-line-clamp:10;-webkit-box-orient:vertical;overflow:hidden;color:var(--text)}
 .need-text.open{display:block}
+.ask-text{font-size:calc(14px*var(--ts));margin:2px 0 4px;overflow-wrap:anywhere}
 .need-reply{display:flex;gap:6px;flex-wrap:wrap;margin:0}
 .need-reply input{flex:1 1 180px;width:auto}
+.need-reply button{font-size:calc(13px*var(--ts))}
 /* Assignment rows read as a table: badge, step with a quiet second line, status, age. */
 .row{display:grid;grid-template-columns:minmax(0,110px) minmax(0,1fr) max-content max-content;grid-template-areas:"badge main state age";gap:2px 10px;align-items:start;padding:7px 8px;border-bottom:1px solid var(--line)}
 .row:last-child{border-bottom:0}
@@ -269,7 +267,6 @@ dialog::backdrop{background:var(--backdrop)}
   body { grid-template-columns: minmax(0, 2fr) minmax(285px, 1fr); }
 }
 #work { padding: 12px clamp(12px, 2vw, 24px); }
-#decisionHeading, #replyHeading { color: var(--dim); }
 .assignment-actions { display: flex; }
 #work details > summary, .dash-body section > details > summary { cursor: pointer; padding: 2px 0; }
 .panel > details[open] > summary, .dash-body section > details[open] > summary { margin-bottom: 6px; }
@@ -282,7 +279,7 @@ dialog::backdrop{background:var(--backdrop)}
   #dashResize:hover,#dashResize:focus-visible,#dashResize.drag{background:var(--accent);opacity:.55;outline:none}
 }
 .graph-caption { color: var(--dim); font-size: 12px; }
-#decisionList .work-latest { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); margin: 4px 0 6px; font-size: 13px; }
+#needsList .work-latest { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); margin: 4px 0 6px; font-size: 13px; }
 .review-thread { background: var(--accent); color: var(--accent-ink); font-weight: 600; border: 0; }
 #graphHeading { margin: 0 0 6px; }
 #projectGraphs { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 0 16px; }
@@ -332,16 +329,18 @@ dialog::backdrop{background:var(--backdrop)}
 .pname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(13px*var(--ts))}
 .ppath{display:block;margin-top:1px;font-size:calc(11px*var(--ts));line-height:1.35;color:var(--dim);overflow-wrap:break-word}
 .ppath.none{color:var(--dim2)}
+.pfold{flex:none;width:18px;height:22px;margin-right:-3px;padding:0;background:none;border:0;color:var(--dim);display:grid;place-items:center;visibility:hidden}
+.pfold::before{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+.folded>.prow>.pfold::before{transform:translateX(-2px) rotate(-45deg)}
+.pfold:hover{color:var(--text)}
+#showHidden{font-size:calc(12px*var(--ts))}
+#foldAll{padding:0 8px;font-size:calc(12px*var(--ts));line-height:22px}
+.can-fold>.prow>.pfold{visibility:visible}
+.folded>.proll,.folded>ul[role=group]{display:none}
 .pmenu-btn{padding:0 6px;background:none;border:0;color:var(--dim)}
 .pmenu{display:flex;flex-wrap:wrap;gap:4px;padding:5px;margin:2px 0 4px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r)}
 .pmenu button{font-size:calc(11px*var(--ts));padding:2px 7px}
 .pmenu input[type=color]{padding:0;width:30px;height:22px;border:1px solid var(--line)}
-.agent .arm{margin-left:auto;display:none;gap:2px}
-.agent:hover .arm{display:flex}
-.arm button{padding:0 5px;font-size:calc(11px*var(--ts));background:none;border:0;color:var(--dim)}
-.agent-choices{display:flex;flex-direction:column;gap:4px;margin:2px 8px 6px 22px;padding:6px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel2)}
-.agent-choices button{text-align:left;padding:4px 8px;font-size:calc(12px*var(--ts))}
-details.agents-dd>summary{cursor:pointer;font:600 calc(12px*var(--ts)) var(--fd);color:var(--dim);margin:14px 0 5px}
 .credits{text-wrap:balance;font-size:calc(11px*var(--ts));color:var(--dim2);margin-top:auto;padding-top:14px;line-height:1.5}
 .credits b{color:var(--dim)}
 #attnToast{position:fixed;right:18px;bottom:18px;z-index:50;max-width:340px;padding:12px 14px;background:var(--panel);border:2px solid var(--warn);border-radius:var(--r);box-shadow:0 6px 24px var(--toast-shadow)}
@@ -355,22 +354,23 @@ aside h1 span{display:block}
 .tagline{margin:2px 0 14px;color:var(--dim);font-size:calc(14px*var(--ts))}
 #roomTitle,.dash-head h2,#workEdit h2{font:700 calc(24px*var(--ts))/1.15 var(--fd);letter-spacing:-.5px}
 #roomTitle{overflow-wrap:anywhere}
-.panel-title,.dash-body section>details>summary,.ptree-head .caption,details.agents-dd>summary{
+.panel-title,.dash-body section>details>summary,.ptree-head .caption{
  font:700 calc(18px*var(--ts))/1.25 var(--fd);letter-spacing:-.3px;color:var(--text)}
-#work h3,.pname,.agent,.connect-help,.views button{font-size:calc(14px*var(--ts))}
+#work h3,.pname,.connect-help,.views button{font-size:calc(14px*var(--ts))}
 #projectBadge,.prow.active{background:color-mix(in srgb,var(--relay-orange) 11%,var(--panel));border-color:var(--relay-orange);outline:0}
 .prow.active{border-left-color:var(--relay-orange)}
 #work .panel,.dash-body .card,.dash-body>section{border-radius:10px}
-#workAdd,#openSettings,#tgBtn{border-radius:2px;min-height:40px}
+#workAdd,#openSettings,#openSkills,#tgBtn{border-radius:2px;min-height:40px}
 #workAdd:focus-visible,#workAdd:hover{outline:2px solid var(--relay-orange);outline-offset:2px}
-#projectTree{max-height:42vh;overflow-y:auto;scrollbar-gutter:stable}
+#projectTree{overflow-y:auto;scrollbar-gutter:stable}
 #projectTree:focus-within{scroll-padding-block:8px}
 #work .panel-title{font-size:calc(18px*var(--ts))}
 #work .panel:first-child{border-left:3px solid var(--relay-orange)}
 .attention-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 #attentionHeading{margin:0}
-#workAdd{background:var(--accent);color:var(--accent-ink);padding:10px 15px;border:1px solid transparent;font-weight:700}
-#openSettings,#tgBtn{width:100%;font:600 calc(14px*var(--ts)) var(--f);padding:8px;background:transparent;color:var(--text);border:1px solid var(--dim2)}
+.attention-bar{margin-bottom:8px}
+#workAdd{background:transparent;color:var(--text);padding:10px 15px;border:1px solid var(--dim2)}
+#openSettings,#openSkills,#tgBtn{width:100%;font:600 calc(14px*var(--ts)) var(--f);padding:8px;background:transparent;color:var(--text);border:1px solid var(--dim2)}
 .views button,.views button[aria-pressed="true"]{background:transparent;color:var(--text);border:0;border-bottom:3px solid transparent;padding:7px 10px}
 .views button[aria-pressed="true"]{border-bottom-color:var(--accent)}
 .connect-help{color:var(--dim);padding:4px 0 12px;overflow-wrap:anywhere}
@@ -384,13 +384,17 @@ aside h1 span{display:block}
 
 /* ---- Relay upgrade 2026-12-20: project rollups, pinned items, compact FYI, agent states ---- */
 .proll{display:flex;flex-wrap:wrap;gap:2px 8px;margin:0 0 2px 30px;font-size:calc(11px*var(--ts));color:var(--dim);line-height:1.4}
-.proll .rl-needs{color:var(--bad);font-weight:700}
+.rl-needs{flex:none;padding:0;background:none;border:0;color:var(--bad);font-size:calc(11px*var(--ts));font-weight:700;white-space:nowrap}
+.rl-needs:hover{text-decoration:underline}
+/* In a collapsed row the count goes under the name, where the open row has it. */
+.prow:has(>.rl-needs){flex-wrap:wrap}
+.prow>.rl-needs{order:9;flex:0 0 100%;text-align:left;padding-left:30px}
+.proll .rl-count{padding:0;border:0;background:none;font:inherit;cursor:pointer}
+.proll .rl-count:hover{text-decoration:underline}
+.proll .rl-blocked{color:var(--text)}
 .proll .rl-working{color:var(--accent)}
 .proll .rl-done{color:var(--warn)}
 .proll .rl-wait{color:var(--dim2)}
-.pagents{list-style:none;margin:0 0 3px 30px;padding:0}
-.pagents li{display:flex;align-items:center;gap:6px;min-width:0;font-size:calc(12px*var(--ts));color:var(--dim);padding:1px 0}
-.pagents .an{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sbadge{display:inline-block;padding:0 6px;border-radius:8px;border:1px solid var(--line);font-size:calc(10.5px*var(--ts));line-height:1.6;white-space:nowrap}
 .sbadge.rs-working{color:var(--accent);border-color:var(--accent)}
 .sbadge.rs-blocked{color:var(--bad);border-color:var(--bad);font-weight:700}
@@ -420,6 +424,88 @@ aside h1 span{display:block}
 .fyi-line .fyi-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fyi-line .fyi-time{flex:none;color:var(--dim2)}
 .msg-state{display:inline-block;margin-left:8px}
+/* Put the inbox and conversation ahead of the two side panels. */
+:root{--fd:var(--f);--r:6px}
+aside h1{font-size:calc(21px*var(--ts));line-height:1.4;font-weight:550;letter-spacing:-.5px;margin:4px 0 15px}
+aside h1 span{display:inline}
+#roomTitle,.dash-head h2{font-size:calc(17px*var(--ts));font-weight:500;letter-spacing:0}
+.dash-head{padding:16px;gap:12px}
+#dashClock{font-size:calc(15px*var(--ts));font-weight:var(--fw)}
+#work .panel,.dash-body>section{padding:15px 16px}
+#work,.dash-body{gap:14px}
+.dash-body{padding:14px}
+#work .panel-title{font-size:calc(17px*var(--ts));font-weight:500;letter-spacing:0}
+#work #attentionHeading{font-size:calc(21px*var(--ts))}
+.dash-body section>details>summary,.ptree-head .caption{
+ font:500 calc(15px*var(--ts))/1.5 var(--fd);letter-spacing:0}
+.graph-row{padding:14px 4px;gap:7px}
+.graph-row strong,.graph-total,.views button,.card .nm,#openSettings,#openSkills,#tgBtn,#workAdd,#send,.message .name,#pinnedPanel>summary,#pinnedPanel .pin-kind,#pinnedPanel .pin-who,.fyi-line .fyi-who{font-weight:var(--fw)}
+.graph-row strong,.graph-total{font-size:calc(15px*var(--ts))}
+.graph-track{height:4px}
+#workAdd,#openSettings,#openSkills,#tgBtn{border-radius:6px}
+.prow{padding-block:8px}
+.pname{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.ppath{display:none}
+.proll{margin-bottom:6px}
+.dash-body .card{background:transparent;border-radius:0;border:0;padding:12px 2px}
+.card-wrap{border-bottom:1px solid var(--line)}
+.card .sub.here{color:var(--accent)}
+.card-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 2px 10px;min-width:0}
+.card-row button{padding:3px 9px;font-size:calc(12px*var(--ts))}
+.card-row .flag{flex:1 1 0;min-width:0;padding:3px 0;border:0;background:none;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card-row .flag:hover{text-decoration:underline}
+.flag.rs-done{color:var(--warn)}.flag.rs-blocked{color:var(--bad)}
+.offline-agents{grid-column:1/-1}
+.offline-agents>summary{cursor:pointer;padding:10px 2px;color:var(--dim);font-size:calc(13px*var(--ts))}
+#allAgents,#restoreAgents{margin-top:10px;font-size:calc(12px*var(--ts))}
+.dash-body .card:hover{background:var(--panel2)}
+.card .sub{margin-top:4px}
+.card .msg{font-size:calc(13px*var(--ts));line-height:1.55}
+.card:not(.open):not(.st-waiting) .msg{color:var(--dim);-webkit-line-clamp:1}
+#pinnedPanel>summary{padding:10px 14px}
+#pinnedPanel li{padding:7px}
+.message .text{font-size:calc(15px*var(--ts));line-height:1.62}
+#chatScope{width:auto;max-width:100%;font-size:calc(13px*var(--ts))}
+.target-bar{padding:10px 0 4px;border-top:1px solid var(--line)}
+#targetLabel{overflow-wrap:anywhere;color:var(--text)}
+#routeResult{color:var(--dim);font-size:calc(12px*var(--ts));overflow-wrap:anywhere}
+#routeResult:not(:empty){flex-basis:100%}
+/* Sidebar: Projects takes every free pixel; the rest keeps its own height. */
+.room-controls{flex:1 0 auto;display:flex;flex-direction:column;height:0;min-height:360px;margin-bottom:0}
+.room-controls>*{flex:none}
+.room-controls>#projectTree{flex:1 1 0;min-height:120px}
+.side-buttons{display:flex;gap:6px;margin-top:6px}
+.side-buttons #openSettings{margin-top:0}
+#openSettings,#openSkills,#tgBtn{min-height:32px;padding:4px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tgBtn{font-size:calc(12px*var(--ts))}
+.credits{margin-top:0;padding-top:2px}
+@media(max-width:600px){#work .panel,.dash-body>section{padding:12px}.target-bar{margin:4px 10px 0;padding:5px 0}#recipient{width:125px}#work #attentionHeading{font-size:calc(17px*var(--ts))}}
+.fyi-line{grid-column:1 / -1;align-items:center;padding:6px 2px}
+.fyi-line .fyi-who{flex:0 1 auto;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.message.to-me{border-left-width:3px;background:color-mix(in srgb,var(--relay-orange) 6%,var(--panel));box-shadow:none}
+.message.mine{background:color-mix(in srgb,var(--accent) 5%,var(--panel))}
+.route-proof{font-size:calc(12px*var(--ts));color:var(--dim);margin-top:7px}
+#targetLabel{font-size:calc(14px*var(--ts))}
+#skillPanel{width:min(920px,94vw);border-radius:10px}
+#skillPanel[open]{display:flex;flex-direction:column;overflow:hidden}
+#skillPanel h2,#skillPanel h3{margin:0;overflow-wrap:anywhere}
+#skillPanel h3{font-size:1.12rem;font-weight:550}
+.skillTools,.skillLine{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.skillTools{padding:12px 16px}
+.skillTools input{flex:1;min-width:120px}
+#skillPanel select,#skillPanel input{width:auto;max-width:100%;padding:7px}
+#skillBody{display:grid;grid-template-columns:40% 1fr;height:56vh;min-height:0;border-top:1px solid var(--line)}
+#skillList,#skillDetail{overflow:auto;min-width:0;padding:10px}
+#skillList{border-right:1px solid var(--line)}
+#skillList button{display:block;text-align:left;width:100%;padding:9px;border:0;background:transparent;font-weight:450;overflow-wrap:anywhere;white-space:normal}
+#skillList button:hover,#skillList button[aria-pressed=true]{background:var(--accent-tint);color:var(--accent)}
+#skillPanel small{display:block;color:var(--dim);font-size:.85em;margin-top:4px}
+#skillPanel .skillLine{padding:9px 4px;border-bottom:1px solid var(--line);justify-content:space-between;overflow-wrap:anywhere}
+#skillDetail{padding:16px}
+#skillDetail select{flex:1;min-width:80px}
+#skillStatus{padding:9px 16px;color:var(--dim);border-top:1px solid var(--line);max-height:14vh;overflow:auto}
+#skillDetail .skillRemove{color:var(--bad);margin-top:16px}
+@media(max-width:650px){#skillBody{grid-template-columns:1fr;grid-template-rows:34% 66%}#skillList{border-bottom:1px solid var(--line)}}
 </style>
 </head>
 <body>
@@ -427,24 +513,21 @@ aside h1 span{display:block}
 <aside id="roomControls" aria-label="Chat controls">
   <button type="button" id="roomMenuClose" popovertarget="roomControls" popovertargetaction="hide">Close menu</button>
   <h1>Kinestrand <span>Relay</span></h1>
-  <p class="tagline">Chat hub for your AI coding agents</p>
+
   <div class="room-controls">
-  <div class="ptree-head"><div class="caption">Projects</div><button type="button" id="toggleAddProj" title="Register a project">+</button></div>
+  <div class="ptree-head"><div class="caption">Projects</div><span><button type="button" id="foldAll" hidden>Collapse all</button> <button type="button" id="toggleAddProj" title="Add a project" aria-label="Add a project">+</button></span></div>
   <select id="projectSelect" aria-label="Active project" hidden></select>
   <ul id="projectTree" role="tree" aria-label="Projects. Drag to reorder; drop on the middle of another project to nest."></ul>
   <button type="button" id="showHidden" hidden></button>
   <form id="addProjForm">
-    <input id="newProjSlug" placeholder="slug (e.g. my-app)" maxlength="80" required>
+    <input id="newProjSlug" placeholder="Short name, e.g. my-app" title="Lowercase letters, digits, dashes, dots and underscores" maxlength="80" required>
     <input id="newProjName" placeholder="Project name" maxlength="120" required>
     <input id="newProjPaths" placeholder="Folder path, or several separated by ;" maxlength="1000">
     <button type="submit">Save project</button>
   </form>
 
-  <details class="agents-dd" open><summary title="Click a name to @mention it">Agents</summary>
-  <div id="agents"></div>
-  <button type="button" id="restoreAgents" hidden></button></details>
-
-  <button type="button" id="openSettings" title="Text, color scheme and agent icons">Settings</button>
+  <div class="side-buttons"><button type="button" id="openSettings" title="Text, color scheme and agent icons">Settings</button>
+  <button type="button" id="openSkills" title="See, add and remove agent skills" hidden>Skills</button></div>
 
   </div>
   <div id="tgBox" style="padding:8px 0;font-size:calc(12px*var(--ts));line-height:1.5">
@@ -456,18 +539,17 @@ aside h1 span{display:block}
       <div id="tgMsg" style="margin-top:6px"></div>
     </div>
   </div>
-  <div class="credits"><b>Kinestrand Relay</b><br>Free to use and modify<br>Not for resale<br>Created by Paul Griswold<br>&copy; 2026 Kinestrand LLC<br>Source-available: AGPL-3.0<br>with Commons Clause</div>
-  <small title="Agents appear online while their MCP bridge sends heartbeats. Names are labels, not authenticated identities.">Runs on your computer. Updates live.</small>
+  <div class="credits" title="Kinestrand Relay. Free to use and modify. Not for resale. Created by Paul Griswold. Source-available: AGPL-3.0 with Commons Clause. Runs on your computer and updates live. Agents appear online while their MCP bridge sends heartbeats. Names are labels, not authenticated identities.">&copy; 2026 Kinestrand LLC</div>
 </aside>
 <main>
   <header>
     <div class="header-left">
       <button type="button" id="roomMenu" popovertarget="roomControls">Menu</button>
       <h2 id="roomTitle"># general</h2>
-      <span id="projectBadge" title="Current project context shared with all agents in this room">Project: Shared / General</span>
+      <span id="projectBadge" title="The project you are viewing">Project: Shared / General</span>
     </div>
     <nav id="views" class="views" aria-label="View" hidden>
-      <button type="button" id="viewWork" title="Requests for your attention and assignments">Work inbox<span id="needsBadge" class="count" hidden></span></button>
+      <button type="button" id="viewWork" title="What needs you, and assignments">Work inbox<span id="needsBadge" class="count" hidden></span></button>
       <button type="button" id="viewChat">Chat</button>
     </nav>
     <select id="chatScope" aria-label="Chat project filter" title="Active project shows only that project's messages. 'Active + my messages' also lets through other projects' direct messages and @all.">
@@ -481,12 +563,9 @@ aside h1 span{display:block}
   <section id="work" aria-label="Work" hidden>
     <section class="panel" aria-labelledby="attentionHeading">
       <div class="attention-bar">
-      <h2 id="attentionHeading" class="panel-title"><span>Needs your attention</span><span class="n" id="attentionCount"></span></h2>
+      <h2 id="attentionHeading" class="panel-title" title="An agent is on this list only when it asked you for a decision or an approval. It stays until you answer or dismiss it."><span>Needs you</span><span class="n" id="attentionCount"></span></h2>
       <button type="button" id="workAdd">New assignment</button></div>
       <div id="quiet" hidden><img src="/favicon.svg" alt="" width="44" height="44"><p>Quiet in here. Give your AI coding agents their first assignment.</p></div>
-      <h3 id="decisionHeading">Assignments waiting on you</h3>
-      <ul id="decisionList"></ul>
-      <h3 id="replyHeading" title="Unanswered requests from the last 72 hours">Requests for a reply</h3>
       <ul id="needsList"></ul>
       <p id="attentionEmpty" class="empty-line" hidden>Nothing waiting on you.</p>
     </section>
@@ -512,9 +591,11 @@ aside h1 span{display:block}
 
   <div class="target-bar">
     <label for="recipient">Send to</label>
-    <input id="recipient" list="recipients" value="*" maxlength="240" aria-label="Recipient" title="Leave * to broadcast or use @AgentName in your message for direct routing">
-    <datalist id="recipients"><option value="*">All agents</option></datalist>
-    <span id="targetLabel">All agents (or type @AgentName)</span>
+    <input id="recipient" list="recipients" placeholder="All agents" maxlength="240" aria-label="Recipient" title="Leave empty for all agents, or type @AgentName in your message">
+    <datalist id="recipients"></datalist>
+    <span id="targetLabel"></span>
+    <span id="targetWarn" class="late-mark" role="status"></span>
+    <span id="routeResult" role="status"></span>
   </div>
 
   <div class="compose-wrap">
@@ -561,6 +642,8 @@ aside h1 span{display:block}
     <section aria-label="Agents">
       <details open><summary><span title="Click a card to read the whole message">Agents</span><span class="n" id="agentCount"></span></summary>
       <div id="agentDashboard" class="cards"></div>
+      <button type="button" id="allAgents" hidden>Show all agents</button>
+      <button type="button" id="restoreAgents" hidden></button>
     </details>    </section>
   </div>
 </section>
@@ -576,6 +659,21 @@ aside h1 span{display:block}
     <p id="workEditStatus" role="alert"></p>
     <div class="dialog-actions"><button type="button" id="workEditCancel">Cancel</button><button type="submit" id="workEditSave">Save</button></div>
   </form>
+</dialog>
+
+<dialog id="skillPanel" aria-labelledby="skillTitle">
+  <div class="set-head"><h2 id="skillTitle">Agent skills</h2><div class="skillTools">
+    <button id="skillRefresh">Refresh</button><button id="skillClose">Close</button>
+  </div></div>
+  <div class="skillTools">
+    <select id="skillView" aria-label="Skill view">
+      <option value="folders">Skill folders</option><option value="loaded">Reported loaded</option>
+    </select>
+    <input id="skillQuery" type="search" aria-label="Search skills" placeholder="Search skills">
+    <select id="skillFilter" aria-label="Filter by agent"></select>
+  </div>
+  <div id="skillBody"><div id="skillList"></div><div id="skillDetail"></div></div>
+  <div id="skillStatus" role="status"></div>
 </dialog>
 
 <dialog id="settings" aria-labelledby="setTitle">
@@ -611,6 +709,7 @@ let room = 'general', cursor = 0, stream = null, reconnectTimer = null, reconnec
 let knownAgents = [], projectsList = [], activeProject = {slug: 'shared', name: 'Shared / General', paths: ''};
 let canReveal = false, revealKnown = false;
 let mentionItems = [], mentionIndex = 0, mentionStart = -1;
+let replyRoute = null;
 let pendingImages = [], sending = false;
 let latestByAgent = new Map(), latestByPair = new Map(), projectStats = new Map(), viewVersion = 0;
 let waitingOnViewer = [], openRows = new Set(), projectFilter = sessionStorage.getItem('agent-chat-project-filter') || '';
@@ -678,7 +777,7 @@ function append(rows) {
       row.classList.add('to-me');
       content.append(el('span', 'to-me-tag', 'To you', 'This message is addressed to you'));
     }
-    if (m.project && m.project !== 'shared') {
+    if (m.project) {
       const tag = document.createElement('span');
       tag.className = 'proj-tag';
       tag.textContent = formatProjectName(m.project);
@@ -754,14 +853,16 @@ function clockTime(seconds) {
   return new Date(Number(seconds) * 1000).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
 }
 
+let reportedStates = [];  // what agents said about themselves, from the hub
 const STATES = {
-  stuck: ['Stuck', 'Latest message says BLOCK'],
+  stuck: ['Blocked', 'Reported itself blocked. Press Clear once it is dealt with'],
   waiting: ['Waiting', 'A decision or approval is waiting on you'],
-  working: ['Working', 'Online and posted in the last 15 minutes'],
-  idle: ['Idle', 'Online, no post in the last 15 minutes'],
-  silent: ['Silent', 'No heartbeat from this agent'],
+  done: ['Done', 'Finished something you have not marked Seen'],
+  working: ['Working', 'Said it is working, or posted in the last 15 minutes'],
+  idle: ['Idle', 'Online, nothing in progress'],
+  silent: ['Offline', 'No heartbeat from this agent'],
 };
-const STATE_ORDER = ['stuck', 'waiting', 'working', 'idle', 'silent'];
+const STATE_ORDER = ['stuck', 'waiting', 'done', 'working', 'idle', 'silent'];
 
 let viewerId = '', lastRender = '';
 
@@ -848,12 +949,56 @@ function rememberVisibleReport(message) {
   applyViewerReply(report);
 }
 
-function agentState(agent) {
-  const latest = latestByAgent.get(agent.name);
-  if (latest && /\bBLOCK(ED)?\b/.test(latest.text.slice(0, 60))) return 'stuck';
+// The newest uncleared blocked report of an agent, in one project or in all of them.
+const blockedReport = (agentName, project = '') => reportedStates
+  .filter(s => s.state === 'blocked' && !s.read && s.agent.toLowerCase() === agentName.toLowerCase() && (!project || s.project === project.toLowerCase()))
+  .sort((a, b) => b.updated - a.updated)[0];
+// A post is proof of life: some agents reach the hub through a gateway that sends no heartbeat.
+const postedLately = report => !!report && Date.now() / 1000 - report.created < 900;
+// Said it is working, or posted in the last 15 minutes and has not said done, idle or blocked since.
+function isWorking(name, project = '') {
+  const said = reportedStates.filter(s => s.agent.toLowerCase() === name.toLowerCase() && (!project || s.project === project));
+  if (said.some(s => s.state === 'working')) return true;
+  const post = project ? latestByPair.get(name + '\n' + project) : latestByAgent.get(name);
+  return postedLately(post) && !said.some(s => s.updated >= post.created);
+}
+function agentState(agent, project = '') {
+  if (blockedReport(agent.name, project)) return 'stuck';
   if (waitingQuestion(agent.name)) return 'waiting';
-  if (agent.online === true && latest && Date.now() / 1000 - latest.created < 900) return 'working';
+  if (isWorking(agent.name, project)) return 'working';
+  if (agentFlags(agent.name, project).length) return 'done';
   return agent.online === true ? 'idle' : 'silent';
+}
+
+// What an agent has left for the viewer to read or clear: one row per project, blocked first.
+function agentFlags(name, project = '') {
+  const rows = new Map();
+  for (const s of reportedStates) {
+    if (s.agent.toLowerCase() !== name.toLowerCase() || !canClear(s) || (project && s.project !== project)) continue;
+    const key = s.state + ' ' + s.project, row = rows.get(key);
+    if (!row) rows.set(key, {report: s, count: 1});
+    else { row.count++; if (s.updated > row.report.updated) row.report = s; }
+  }
+  return [...rows.values()].sort((a, b) => (b.report.state === 'blocked') - (a.report.state === 'blocked') || b.report.updated - a.report.updated);
+}
+
+// What a count includes and what its click lists. An agent blocked on one job can be working or done on another.
+const inState = (agent, state, project = '') => agentState(agent, project) === state ||
+  (state === 'working' && isWorking(agent.name, project)) ||
+  (state === 'done' && agentFlags(agent.name, project).some(f => f.report.state === 'done'));
+
+const listedProject = () => (projectFilter || activeProject.slug || '').toLowerCase();
+
+// Shows one project's agents in the list, or everyone. The active project does not change.
+function filterAgents(project = '', state = '') {
+  projectFilter = project;
+  stateFilter = state;
+  sessionStorage.setItem('agent-chat-project-filter', projectFilter);
+  sessionStorage.setItem('agent-chat-state-filter', stateFilter);
+  $('chatSelectedProject').hidden = true;
+  $('chatScope').value = 'active';
+  $('agentDashboard').closest('details').open = true;
+  renderDashboard();
 }
 
 function el(tag, className, text, title) {
@@ -887,11 +1032,13 @@ function renderClock() {
   $('dashStamp').className = stale ? 'stale' : '';
 }
 
+let showOffline = false;
 function renderDashboard() {
   renderClock();
   if (!STATES[stateFilter]) stateFilter = '';
-  const signature = JSON.stringify([knownAgents.map(a => [a.name, a.online]), projectsList.map(p => [p.slug, p.name]),
+  const signature = JSON.stringify([knownAgents.map(a => [a.name, a.online, a.projects]), activeProject.slug, prefs.agentHidden, prefs.agentProjHidden, projectsList.map(p => [p.slug, p.name]),
     [...latestByPair.values()].map(r => r.id), [...projectStats.values()].map(s => s.count), waitingOnViewer.map(r => [r.id, r.reason]),
+    reportedStates.map(s => [s.agent, s.project, s.state, s.read, s.message_id, loadedMessages.has(s.message_id)]),
     workReady, workItems.length, workNeeds.length, projectFilter, stateFilter, [...openRows], viewerName(), Math.floor(Date.now() / 60000)]);
   if (signature === lastRender) return;
   lastRender = signature;
@@ -901,40 +1048,42 @@ function renderDashboard() {
   for (const name of latestByAgent.keys()) {
     if (!agents.has(name)) agents.set(name, {name, online: null, seen: null});
   }
-  for (const name of [...agents.keys()]) {
-    if (name.toLowerCase() === viewerName()) agents.delete(name);
+  const listed = new Set([...agents.keys()].map(name => name.toLowerCase()));
+  for (const s of reportedStates) {
+    if (listed.has(s.agent.toLowerCase()) || !(s.state === 'working' || canClear(s))) continue;
+    listed.add(s.agent.toLowerCase());
+    agents.set(s.agent, {name: s.agent, online: null, seen: null});
   }
+  for (const name of [...agents.keys()]) {
+    if (viewerNames().includes(name.toLowerCase())) agents.delete(name);
+  }
+  const anyAgents = agents.size > 0, listProject = listedProject();
+  const removed = [...agents.keys()].filter(name => isAgentHidden(name, listProject));
+  for (const name of removed) agents.delete(name);
+  $('restoreAgents').hidden = !removed.length;
+  $('restoreAgents').textContent = 'Restore ' + removed.length + ' removed agent' + (removed.length === 1 ? '' : 's');
   const states = new Map([...agents.values()].map(a => [a.name, agentState(a)]));
 
-  const quiet = workReady && !agents.size && !workItems.length && !workNeeds.length;
+  const quiet = workReady && !anyAgents && !workItems.length && !workNeeds.length;
   $('work').classList.toggle('quiet', quiet);
   $('quiet').hidden = !quiet;
   const tally = $('dashTally');
   tally.replaceChildren();
   for (const state of STATE_ORDER) {
-    const count = [...states.values()].filter(value => value === state).length;
-    if (!count && state !== stateFilter) continue;
+    const count = [...agents.values()].filter(a => inState(a, state)).length;
+    // Offline is the normal state of most agents: the list shows it, a headline number would not help.
+    if ((!count || state === 'silent') && state !== stateFilter) continue;
     const chip = el('button', 'chip', '', STATES[state][1] + '. Click to show only these agents. Click again to show all.');
     chip.type = 'button';
     chip.dataset.key = 's:' + state;
     chip.setAttribute('aria-pressed', String(stateFilter === state));
-    chip.onclick = () => {
-      stateFilter = stateFilter === state ? '' : state;
-      if (stateFilter && projectFilter) {  // the chip counts every project, so the list must too
-        projectFilter = '';
-        sessionStorage.setItem('agent-chat-project-filter', '');
-        $('chatSelectedProject').hidden = true;
-        $('chatScope').value = 'active';
-      }
-      $('agentDashboard').closest('details').open = true;
-      sessionStorage.setItem('agent-chat-state-filter', stateFilter);
-      renderDashboard();
-    };
+    // The chip counts every project, so the list must too.
+    chip.onclick = () => stateFilter === state ? filterAgents(projectFilter) : filterAgents('', state);
     chip.append(stateMark(state), el('b', '', String(count)));
     tally.append(chip);
   }
 
-  if (!states.size) tally.append(el('span', 'empty', 'No agent activity yet'));
+  if (!anyAgents) tally.append(el('span', 'empty', 'No agent activity yet'));
   const waitList = $('waitList');
   waitList.replaceChildren();
   $('waitTitle').textContent = 'Waiting on ' + viewerLabel();
@@ -961,7 +1110,7 @@ function renderDashboard() {
     waitList.append(row);
     // The row only opens the message; these act on the same question the clock names.
     const reply = replyButton(asked, 'wr:');
-    const clear = notForMeButton('wn:' + report.agent, () => notForMe([asked.id]), 'wait-reply');
+    const clear = dismissButton('wn:' + report.agent, () => dismissNeeds([asked.id]), 'wait-reply');
     waitList.append(reply, clear);
   }
   if (!waitingByAgent.size) waitList.append(el('div', 'empty', 'Nothing since your last message'));
@@ -975,13 +1124,22 @@ function renderDashboard() {
   const dashboardHelp = agentBox.querySelector('.connect-help');
   agentBox.replaceChildren();
   const shown = [...agents.values()]
-    .map(a => ({a, state: states.get(a.name),
+    .map(a => ({a, state: projectFilter ? agentState(a, projectFilter) : states.get(a.name),
       report: projectFilter ? latestByPair.get(a.name + '\n' + projectFilter) : latestByAgent.get(a.name)}))
-    .filter(item => (!projectFilter || item.report) && (!stateFilter || item.state === stateFilter))
+    .filter(({a, state, report}) => (!projectFilter || report || openProjects(a).includes(projectFilter) ||
+      reportedStates.some(s => s.project === projectFilter && s.agent.toLowerCase() === a.name.toLowerCase() && (s.state === 'working' || canClear(s)))) &&
+      (!stateFilter || inState(a, stateFilter, projectFilter)))
     .sort((x, y) => (STATE_ORDER.indexOf(x.state) - STATE_ORDER.indexOf(y.state)) ||
       ((y.report?.created || 0) - (x.report?.created || 0)) || x.a.name.localeCompare(y.a.name));
-  $('agentCount').textContent = !agents.size ? '' : shown.length + (stateFilter ? ' ' + STATES[stateFilter][0].toLowerCase() : '') +
+  $('allAgents').hidden = !projectFilter && !stateFilter;
+  const live = shown.filter(item => stateFilter || item.state !== 'silent').length;
+  $('agentCount').textContent = !anyAgents ? '' : live + (projectFilter || stateFilter ? ' agent' + (live === 1 ? '' : 's') : '') + (stateFilter ? ' ' + STATES[stateFilter][0].toLowerCase() : '') +
     (projectFilter ? ' on ' + formatProjectName(projectFilter) : '');
+  const offline = el('details', 'offline-agents'), silent = shown.filter(item => item.state === 'silent').length;
+  const foldOffline = silent && silent < shown.length;
+  offline.open = showOffline;
+  offline.append(el('summary', '', silent + ' offline'));
+  offline.ontoggle = () => { showOffline = offline.open; };
   for (const {a, state, report} of shown) {
     const key = 'a:' + a.name;
     const card = el('button', 'card st-' + state + (openRows.has(key) ? ' open' : ''));
@@ -992,20 +1150,31 @@ function renderDashboard() {
     const head = el('span', 'hd');
     head.append(el('span', 'nm', a.name, a.name), stateMark(state));
     const asked = state === 'waiting' ? waitingQuestion(a.name) : null;
-    const shown = asked || report;
+    const blocked = state === 'stuck' ? blockedReport(a.name, projectFilter) : null;
+    const shown = asked || (blocked && {project: blocked.project, created: blocked.updated,
+      text: loadedMessages.get(blocked.message_id)?.text || 'Reported blocked'}) || report;
     const when = shown?.created || a.seen;
     const sub = el('span', 'sub',
       asked
         ? 'Question #' + asked.id + (asked.project ? ' · ' + formatProjectName(asked.project) : '') + ' · ' + dashboardAge(asked.created)
-        : (report ? formatProjectName(report.project) + ' · ' : '') + dashboardAge(when),
+        : (shown ? formatProjectName(shown.project) + ' · ' : '') + dashboardAge(when),
       asked
         ? 'Unanswered question #' + asked.id + ': ' + dashboardTime(asked.created)
         : 'Last message: ' + dashboardTime(report?.created) + '. Last heartbeat: ' + dashboardTime(a.seen));
-    card.append(head, sub, el('span', 'msg', shown ? shown.text : 'No message loaded'));
+    card.append(head, sub);
+    const windows = openProjects(a);
+    if (windows.length) {
+      const here = windows.includes(listProject);
+      card.append(el('span', 'sub' + (here ? ' here' : ''), here ? 'Open in this project' + (windows.length > 1 ? ' and ' + (windows.length - 1) + ' more' : '')
+        : 'Open in ' + windows.map(formatProjectName).join(', '), 'Windows open in: ' + windows.map(formatProjectName).join(', ')));
+    }
+    card.append(el('span', 'msg', shown ? shown.text : 'No message loaded'));
     if (asked && report && report.id !== asked.id) {
       card.append(el('span', 'sub', 'Latest ' + dashboardAge(report.created), 'Latest post: ' + dashboardTime(report.created) + '. ' + report.text));
     }
     // A card is a button and only opens the message; a Waiting card also gets the way to answer the question the clock names.
+    const wrap = el('div', 'card-wrap');
+    wrap.append(card);
     if (asked) {
       // Red from 30 minutes. The clock and the text are this same question, not a newer post.
       const late = Date.now() / 1000 - asked.created >= 1800;
@@ -1016,14 +1185,45 @@ function renderDashboard() {
       openQ.type = 'button';
       openQ.dataset.key = 'aq:' + asked.id;
       openQ.onclick = () => jumpToMessage(asked.id);
-      const wrap = el('div', 'card-wrap');
-      wrap.append(card, openQ, replyButton(asked, 'ar:'), notForMeButton('an:' + a.name, () => notForMe([asked.id]), 'wait-reply'));
-      agentBox.append(wrap);
-    } else agentBox.append(card);
+      wrap.append(openQ, replyButton(asked, 'ar:'), dismissButton('an:' + a.name, () => dismissNeeds([asked.id]), 'wait-reply'));
+    }
+    const flags = agentFlags(a.name), open = openRows.has(key);
+    // Closed, a card shows what is blocked and the results for the project on screen; opened, everything.
+    const near = open ? flags : flags.filter(f => f.report.state === 'blocked' || f.report.project === listProject);
+    for (const {report: s, count} of near) {
+      const row = el('div', 'card-row');
+      const label = s.session && !s.session.startsWith('mcp-') && count === 1 ? ' (' + s.session + ')' : '';
+      const flag = el('button', 'flag rs-' + s.state, (s.state === 'done' ? count + ' done' : count > 1 ? count + ' blocked' : 'Blocked') + ' in ' + formatProjectName(s.project) + label,
+        'Reported ' + dashboardTime(s.updated) + '. Click to read it.');
+      flag.type = 'button';
+      flag.dataset.key = 'f:' + a.name + s.state + s.project;
+      flag.onclick = () => jumpToMessage(s.message_id);
+      const seen = seenButton(s, s.state === 'done' && count > 1);
+      seen.dataset.key = 'seen:' + a.name + s.state + s.project;
+      row.append(flag, seen);
+      wrap.append(row);
+    }
+    const away = flags.length - near.length;
+    if (away) card.append(el('span', 'sub', 'Results to read in ' + away + (near.length ? ' other' : '') + ' project' + (away > 1 ? 's' : ''), 'Open this card to see them'));
+    if (open) {
+      const act = (label, title, run) => {
+        const b = el('button', '', label, title);
+        b.type = 'button'; b.dataset.key = label + ' ' + a.name; b.onclick = run;
+        return b;
+      };
+      const low = a.name.toLowerCase(), row = el('div', 'card-row');
+      row.append(act('Message', 'Write to ' + a.name, () => { showView('chat'); insertAgentMention(a.name); }),
+        act('Remove from this project', 'Hide ' + a.name + ' in ' + formatProjectName(listProject) + ' only. Restore brings it back.', () => {
+          prefs.agentProjHidden[listProject] = [...(prefs.agentProjHidden[listProject] || []), low]; savePrefs(); }),
+        act('Remove from the app', 'Hide ' + a.name + ' everywhere. Restore brings it back.', () => { prefs.agentHidden = [...prefs.agentHidden, low]; savePrefs(); }));
+      wrap.append(row);
+    }
+    (foldOffline && state === 'silent' ? offline : agentBox).append(wrap);
   }
-  if (!agents.size) agentBox.append(connectionHelp(dashboardHelp));
+  if (foldOffline) agentBox.append(offline);
+  if (!anyAgents) agentBox.append(connectionHelp(dashboardHelp));
   else if (!shown.length) agentBox.append(el('div', 'empty', stateFilter ? 'No agent is ' + STATES[stateFilter][0].toLowerCase() + (projectFilter ? ' on this project' : '')
-    : projectFilter ? 'No agent has posted on this project' : 'No agents loaded'));
+    : projectFilter ? 'No agent is on this project yet' : 'Every agent is removed from this list'));
   // preventScroll: refocusing a card must not drag the panel away from the board.
   if (focusKey) [...$('dashboard').querySelectorAll('button')].find(b => b.dataset.key === focusKey)?.focus({preventScroll: true});
 }
@@ -1037,7 +1237,10 @@ function replyButton(report, keyPrefix) {
     closeThread(); showView('chat');
     $('recipient').value = report.agent;
     const box = $('text');
-    if (!box.value.trim()) box.value = 'Re #' + report.id + ': ';
+    if (replyRoute && box.value.startsWith('Re #' + replyRoute.id + ': ')) box.value = box.value.slice(('Re #' + replyRoute.id + ': ').length);
+    box.value = 'Re #' + report.id + ': ' + box.value;
+    replyRoute = report;
+    updateTargetLabel();
     box.focus(); box.setSelectionRange(box.value.length, box.value.length);
   };
   return reply;
@@ -1177,7 +1380,7 @@ composerBox.addEventListener('drop', event => {
 // ---- Project tree, agent hiding, attention alerts (all kept in this browser) ----
 const PREF_KEY = 'kinestrand-relay-prefs';
 let prefs = (() => { try { const v = JSON.parse(localStorage.getItem(PREF_KEY)); if (v && typeof v === 'object') return v; } catch {} return {}; })();
-for (const k of ['order', 'hidden', 'removed', 'agentHidden']) if (!Array.isArray(prefs[k])) prefs[k] = [];
+for (const k of ['order', 'hidden', 'removed', 'agentHidden', 'collapsed']) if (!Array.isArray(prefs[k])) prefs[k] = [];
 for (const k of ['parent', 'icon', 'color', 'agentProjHidden']) if (!prefs[k] || typeof prefs[k] !== 'object' || Array.isArray(prefs[k])) prefs[k] = {};
 // Text settings (#4031): sans-serif choices only, kept in this browser with the other preferences.
 const TEXT_FONTS = ['Segoe UI', 'Arial', 'Verdana', 'Tahoma', 'Calibri', 'Trebuchet MS'], TEXT_SIZES = [70, 80, 90, 100, 110, 125];
@@ -1339,6 +1542,7 @@ async function refreshReveal() {
   try {
     const cfg = await (await fetch('/api/config')).json();
     canReveal = cfg.reveal === true;
+    $('openSkills').hidden = !cfg.skills;
   } catch {
     canReveal = false;
   }
@@ -1362,10 +1566,22 @@ function renderProjectTree() {
     for (const p of kids.get(key) || []) {
       const li = document.createElement('li');
       li.setAttribute('role', 'treeitem');
+      li.dataset.slug = p.slug;
+      const folded = prefs.collapsed.includes(p.slug);
+      li.classList.toggle('folded', folded);
       const row = document.createElement('div');
       row.className = 'prow' + (p.slug === activeProject.slug ? ' active' : '') + (prefs.hidden.includes(p.slug) || isRemovedProject(p.slug) ? ' hid' : '');
       if (prefs.color[p.slug]) row.style.setProperty('--pc', prefs.color[p.slug]);
       row.draggable = true;
+      const fold = el('button', 'pfold', '', (folded ? 'Expand ' : 'Collapse ') + (p.name || p.slug));
+      fold.type = 'button';
+      fold.setAttribute('aria-label', fold.title);
+      fold.setAttribute('aria-expanded', String(!folded));
+      fold.onclick = e => {
+        e.stopPropagation();
+        prefs.collapsed = folded ? prefs.collapsed.filter(s => s !== p.slug) : [...prefs.collapsed, p.slug];
+        savePrefs();
+      };
       let ico;
       if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(prefs.icon[p.slug] || '')) { ico = document.createElement('img'); ico.src = prefs.icon[p.slug]; ico.alt = ''; }
       else { ico = document.createElement('span'); ico.textContent = (p.name || p.slug).slice(0, 1).toUpperCase(); }
@@ -1385,11 +1601,12 @@ function renderProjectTree() {
         });
         if (folders.length > 3) loc.append(document.createElement('br'), '+' + (folders.length - 2) + ' more');
       }
+      name.title = where.title;
       textWrap.append(name, loc);
       const more = document.createElement('button'); more.type = 'button'; more.className = 'pmenu-btn'; more.textContent = '⋯'; more.title = 'Project options';
       more.setAttribute('aria-expanded', String(openMenu === p.slug));
       more.onclick = e => { e.stopPropagation(); openMenu = openMenu === p.slug ? '' : p.slug; renderProjectTree(); };
-      row.append(ico, textWrap, more);
+      row.append(fold, ico, textWrap, more);
       row.onclick = () => { if ($('projectSelect').value !== p.slug) $('projectSelect').value = p.slug; $('projectSelect').onchange(); };
       row.ondragstart = e => { e.dataTransfer.setData('text/plain', p.slug); e.dataTransfer.effectAllowed = 'move'; };
       row.ondragover = e => {
@@ -1422,7 +1639,8 @@ function moveProject(from, to, mode) {
   if (ancestors(to).includes(from)) return;
   const order = orderedProjects().map(p => p.slug).filter(s => s !== from);
   const at = order.indexOf(to);
-  if (mode === 'in') { prefs.parent[from] = to; order.push(from); }
+  // Dropping into a collapsed project opens it, so the moved project stays in sight.
+  if (mode === 'in') { prefs.parent[from] = to; order.push(from); prefs.collapsed = prefs.collapsed.filter(s => s !== to); }
   else {
     if (prefs.parent[to]) prefs.parent[from] = prefs.parent[to]; else delete prefs.parent[from];
     order.splice(mode === 'before' ? at : at + 1, 0, from);
@@ -1477,8 +1695,8 @@ function projectMenu(p) {
     };
     box.append(sel);
   }
-  box.append(btn(hid ? 'Unhide' : 'Hide', () => { prefs.hidden = hid ? prefs.hidden.filter(s => s !== p.slug) : [...prefs.hidden, p.slug]; savePrefs(); }, 'Hide from the list; messages stay in the chat'));
-  if (p.slug !== 'shared') box.append(btn(rem ? 'Restore' : 'Remove', () => {
+  box.append(btn(hid ? 'Show in list' : 'Hide from list', () => { prefs.hidden = hid ? prefs.hidden.filter(s => s !== p.slug) : [...prefs.hidden, p.slug]; savePrefs(); }, 'Hide from the list; messages stay in the chat'));
+  if (p.slug !== 'shared') box.append(btn(rem ? 'Restore to chat' : 'Remove from chat', () => {
     prefs.removed = rem ? prefs.removed.filter(s => s !== p.slug) : [...prefs.removed, p.slug]; savePrefs();
   }, 'Remove from this chat view and hide its messages. Nothing is deleted from disk.'));
   return box;
@@ -1500,11 +1718,7 @@ function clearAttention() {
   $('attnToast')?.remove();
 }
 
-function attentionAlert(decisions, needs) {
-  const targets = [
-    ...needs.map(n => ({key: 'r:' + n.id, ref: '#' + n.id, who: n.agent})),
-    ...decisions.map(w => ({key: 'd:review:' + w.id, ref: 'W-' + w.id, who: w.latest?.agent || w.owner}))
-  ];
+function attentionAlert(targets) {
   const current = new Set(targets.map(t => t.key));
   const added = previousRequests && targets.find(t => !previousRequests.has(t.key));
   previousRequests = current;
@@ -1512,7 +1726,7 @@ function attentionAlert(decisions, needs) {
   if (!added) return;
   clearAttention();
   const alert = activeAlert = {key: added.key};
-  const msg = (added.who || 'Request') + ' · ' + added.ref + ' needs your attention.';
+  const msg = added.want + ' · ' + added.ref;
   const open = () => {
     if (activeAlert !== alert) return;
     window.focus();
@@ -1533,7 +1747,7 @@ function attentionAlert(decisions, needs) {
   go.onclick = open;
   const x = document.createElement('button');
   x.type = 'button';
-  x.textContent = 'Dismiss';
+  x.textContent = 'Close';
   x.onclick = clearAttention;
   const b = document.createElement('b');
   b.textContent = 'Kinestrand Relay';
@@ -1550,7 +1764,6 @@ function attentionAlert(decisions, needs) {
 }
 window.addEventListener('pagehide', clearAttention);
 
-let choosingAgent = '';
 function connectionHelp(previous) {
   if (previous && previous.dataset.room === room) return previous;
   const box = el('div', 'connect-help');
@@ -1569,42 +1782,8 @@ function renderAgents(agents) {
   if (!validDashboardAgents(agents)) return;
   dashboardRefresh.agents = Date.now() / 1000;
   knownAgents = agents || [];
-  const sidebarHelp = $('agents').querySelector('.connect-help');
-  $('agents').replaceChildren();
-  $('recipients').replaceChildren(new Option('All agents', '*'));
-  const sorted = [...knownAgents].sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
-  if (!sorted.some(a => a.name.toLowerCase() !== viewerName())) $('agents').append(connectionHelp(sidebarHelp));
-  const hiddenCount = sorted.filter(a => isAgentHidden(a.name)).length;
-  for (const a of sorted) {
-    if (isAgentHidden(a.name)) continue;
-    $('recipients').append(new Option(a.name, a.name));
-    const row = document.createElement('div');
-    const dot = document.createElement('span');
-    const name = document.createElement('span');
-    row.className = 'agent';
-    row.title = 'Click to @mention ' + a.name;
-    row.onclick = () => insertAgentMention(a.name);
-    dot.className = 'dot' + (a.online ? ' online' : '');
-    name.textContent = a.name;
-    const arm = document.createElement('span'); arm.className = 'arm';
-    const mk = (label, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title); b.onclick = e => { e.stopPropagation(); fn(); }; return b; };
-    const key = a.name.toLowerCase(), proj = activeProject.slug;
-    // One small button, then a labeled choice: nothing is removed by a single stray click.
-    arm.append(mk('\u22ef', 'Remove ' + a.name + '...', () => { choosingAgent = choosingAgent === key ? '' : key; renderAgents(knownAgents); }));
-    row.append(dot, name, arm);
-    $('agents').append(row);
-    if (choosingAgent === key) {
-      const box = document.createElement('div'); box.className = 'agent-choices';
-      const done = () => { choosingAgent = ''; savePrefs(); };
-      box.append(
-        mk('Remove from this project', 'Hide ' + a.name + ' in this project only', () => { prefs.agentProjHidden[proj] = [...(prefs.agentProjHidden[proj] || []), key]; done(); }),
-        mk('Remove from the app', 'Hide ' + a.name + ' everywhere. Use Restore to bring it back.', () => { prefs.agentHidden = [...prefs.agentHidden, key]; done(); }),
-        mk('Cancel', 'Keep ' + a.name, () => { choosingAgent = ''; renderAgents(knownAgents); }));
-      $('agents').append(box);
-    }
-  }
-  $('restoreAgents').hidden = !hiddenCount;
-  $('restoreAgents').textContent = 'Restore ' + hiddenCount + ' removed agent' + (hiddenCount === 1 ? '' : 's');
+  $('recipients').replaceChildren(...[...knownAgents].sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name))
+    .filter(a => !isAgentHidden(a.name)).map(a => new Option(a.name, a.name)));
   updateTargetLabel();
   renderDashboard();
 }
@@ -1725,10 +1904,12 @@ function renderActiveProject(active) {
   if (!active) return;
   const changedProject = activeProject.slug !== active.slug;
   activeProject = active;
+  updateTargetLabel();
   if (changedProject) { applyMessageFilters(); renderProjectTree(); renderAgents(knownAgents); }
   selectKnowledgeProject(active.slug || 'shared', active.latest_note_id);
   const label = active.name || active.slug || 'Shared / General';
   $('roomTitle').textContent = '# ' + (active.room || room);
+  $('roomTitle').hidden = (active.room || room) === 'general';  // the usual room; the project name says where you are
   const folders = projectFolderList(active);
   $('projectBadge').textContent = label;
   $('projectBadge').title = folders.length ? folders.join('\n') : label;
@@ -1758,6 +1939,7 @@ async function loadProjects() {
     }
     renderActiveProject(data.active);
     renderProjectTree();
+    document.querySelectorAll('#messages .proj-tag').forEach(tag => { tag.textContent = formatProjectName(tag.closest('.message').dataset.project); });
     if (workReady) renderWork();
     renderDashboard();
   } catch {}
@@ -1770,7 +1952,7 @@ function insertAgentMention(name) {
   if (!cur.toLowerCase().includes('@' + name.toLowerCase())) {
     ta.value = token + cur;
   }
-  $('recipient').value = '*';
+  $('recipient').value = '';
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
   hideMentionMenu();
@@ -1779,8 +1961,8 @@ function insertAgentMention(name) {
 
 function detectMentions(text) {
   const knownLower = new Map(knownAgents.map(a => [a.name.toLowerCase(), a.name]));
-  const re = /(^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]{1,80})/g;
-  const trimmedStart = text.length - text.trimStart().length;
+  const re = /(^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]{1,80})(?![A-Za-z0-9_.-/(])/g;
+  let trimmedStart = text.length - text.trimStart().length;
   const found = [];
   let m;
   while ((m = re.exec(text)) !== null) {
@@ -1792,23 +1974,57 @@ function detectMentions(text) {
     let resolved = null;
     if (knownLower.has(low)) resolved = knownLower.get(low);
     else if (atPos === trimmedStart) resolved = raw;
+    if (atPos === trimmedStart) {
+      trimmedStart = re.lastIndex;
+      while (trimmedStart < text.length && /[ ,;\t]/.test(text[trimmedStart])) trimmedStart++;
+    }
     if (resolved && !found.includes(resolved)) found.push(resolved);
   }
   return found;
 }
 
-function updateTargetLabel() {
+function composeProject() {
+  if (workThread) return workItems.find(w => w.id === workThread)?.project || '';
+  if (replyRoute && $('text').value.startsWith('Re #' + replyRoute.id + ':')) return replyRoute.project || 'shared';
+  replyRoute = null;
+  return currentChatProject() || activeProject.slug;
+}
+
+function routeNames() {
   const rec = $('recipient').value.trim();
-  if (rec && rec !== '*') {
-    $('targetLabel').textContent = 'Direct to ' + rec;
-    return;
-  }
-  const mentions = detectMentions($('text').value);
-  if (mentions.length) {
-    $('targetLabel').textContent = 'Direct via @mention: ' + mentions.join(', ');
-  } else {
-    $('targetLabel').textContent = 'All agents (or type @AgentName)';
-  }
+  if (!rec || rec === '*') return detectMentions($('text').value);
+  const names = rec.split(',').map(n => n.trim().replace(/^@+/, '')).filter(Boolean);
+  return names.includes('*') ? [] : names;
+}
+
+// Where an online agent has windows open; empty when it is offline or the hub does not know.
+const openProjects = agent => agent?.online && Array.isArray(agent.projects) ? agent.projects.map(s => String(s).toLowerCase()) : [];
+
+// Agents named in a message that have windows open, but none in its project.
+function withoutWindow(names, project) {
+  return names.map(name => knownAgents.find(a => a.name.toLowerCase() === name.toLowerCase()))
+    .filter(a => openProjects(a).length && !openProjects(a).includes(String(project).toLowerCase())).map(a => a.name);
+}
+
+// Why the agents named in a message may not read it now.
+function targetWarning(names, project) {
+  const say = (list, one, many) => list.length ? list.join(', ') + (list.length > 1 ? many : one) : '';
+  const find = name => knownAgents.find(a => a.name.toLowerCase() === name.toLowerCase());
+  const agents = names.filter(name => !isOwnerName(name)), place = ' no window open in ' + formatProjectName(project);
+  return [
+    say(project ? withoutWindow(names, project) : [], ' has' + place, ' have' + place),
+    say(agents.filter(name => find(name) && !find(name).online && !postedLately(latestByAgent.get(find(name).name))), ' is offline', ' are offline'),
+    // Not while a name is still being typed.
+    say(agents.filter(name => !knownAgents.some(a => a.name.toLowerCase().startsWith(name.toLowerCase()))), ' is not an agent here', ' are not agents here'),
+  ].filter(Boolean).join('. ');
+}
+
+function updateTargetLabel() {
+  const project = composeProject();
+  const names = routeNames();
+  $('targetLabel').textContent = project ? formatProjectName(project) + ' → ' + (names.join(', ') || 'All agents') : 'Project unavailable';
+  const warning = targetWarning(names, project);
+  if ($('targetWarn').textContent !== warning) $('targetWarn').textContent = warning;
 }
 
 function hideMentionMenu() {
@@ -1910,7 +2126,8 @@ function listen() {
   };
 }
 
-$('restoreAgents').onclick = () => { prefs.agentHidden = []; delete prefs.agentProjHidden[activeProject.slug]; savePrefs(); };
+$('allAgents').onclick = () => filterAgents();
+$('restoreAgents').onclick = () => { prefs.agentHidden = []; delete prefs.agentProjHidden[listedProject()]; savePrefs(); };
 
 $('projectSelect').onchange = async () => {
   const proj = $('projectSelect').value;
@@ -1986,7 +2203,10 @@ $('compose').onsubmit = async e => {
   sending = true;
   const sendRoom = room;
   const sendRecipient = $('recipient').value.trim() || '*';
-  const sendProject = activeProject.slug;
+  const sendProject = composeProject();
+  if (!sendProject) { sending = false; $('error').textContent = 'Assignment project unavailable.'; return; }
+  const replyId = !workThread && replyRoute?.id;
+  $('routeResult').textContent = '';
   const sendImages = [...pendingImages];
   $('send').disabled = true;
   $('imageButton').disabled = true;
@@ -2005,10 +2225,14 @@ $('compose').onsubmit = async e => {
         attachments,
         recipient: sendRecipient,
         project: sendProject,
+        ...(replyId ? {reply_to:replyId} : {}),
       }),
     });
     const result = await r.json();
     if (!r.ok) throw Error(result.error);
+    $('routeResult').dataset.id = result.id;
+    $('routeResult').textContent = 'Saved #' + result.id + ' in ' + formatProjectName(result.project || sendProject)
+      + ' → ' + (result.recipient === '*' ? 'All agents' : result.recipient) + ' · Read unconfirmed';
     // Only the ordered event stream may advance the message cursor.
     $('text').value = '';
     pendingImages.forEach(item => URL.revokeObjectURL(item.preview));
@@ -2226,6 +2450,175 @@ $('openSettings').onclick = () => {
   renderIconList();
   $('settings').showModal();
 };
+let skillData, skillBusy = false, skillName = '';
+const skillLoaded = () => $('skillView').value === 'loaded';
+function skillNode(tag, text, parent) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}
+function skillSelect(parent, label, options) {
+  const sel = skillNode('select', '', parent);
+  sel.setAttribute('aria-label', label);
+  options.forEach(a => sel.add(new Option(a,a)));
+  return sel;
+}
+function skillFilters() {
+  const filter = $('skillFilter'), old = filter.value;
+  const agents = skillLoaded() ? [...new Set(skillData.reports.map(r => r.agent))] : skillData.agents;
+  filter.replaceChildren(new Option('All agents',''));
+  if (!skillLoaded()) filter.add(new Option('Archived only','*'));
+  agents.forEach(a => filter.add(new Option(a,a)));
+  filter.value = [...filter.options].some(o => o.value === old) ? old : '';
+  renderSkills();
+}
+function renderSkills() {
+  if (!skillData) return;
+  const agent = $('skillFilter').value, q = $('skillQuery').value.trim().toLowerCase();
+  const list = $('skillList'), detail = $('skillDetail');
+  list.replaceChildren();
+  detail.replaceChildren();
+  let rows;
+  if (skillLoaded()) {
+    const names = new Map();
+    for (const r of skillData.reports) {
+      if (agent && r.agent !== agent) continue;
+      for (const name of r.loaded) {
+        if (!names.has(name)) names.set(name, {name, assigned:[], reports:[]});
+        const row = names.get(name);
+        row.assigned.push(r.agent);
+        row.reports.push(r);
+      }
+    }
+    rows = [...names.values()].sort((a,b) => a.name.localeCompare(b.name));
+  } else {
+    rows = skillData.skills.filter(s => !agent || (agent === '*' ?
+      !s.assigned.length && s.sources.some(a => a.startsWith('Archived · ')) : s.assigned.includes(agent)));
+  }
+  rows = rows.filter(s => s.name.toLowerCase().includes(q));
+  const selected = rows.find(s => s.name === skillName) || rows[0];
+  const status = $('skillStatus');
+  status.textContent = skillLoaded() ? rows.length + ' skills reported in the last 5 minutes' :
+    rows.length + (rows.length === 1 ? ' skill' : ' skills') + (skillData.warnings.length ? ' · ' + skillData.warnings.join(', ') : '');
+  if (!selected) {
+    skillNode('small', skillLoaded() ? 'No matching reports in the last 5 minutes' : 'No matching skills', list);
+    return;
+  }
+  skillName = selected.name;
+  let current;
+  for (const row of rows) {
+    const btn = skillNode('button', row.name, list);
+    btn.setAttribute('aria-pressed', String(row === selected));
+    if (row === selected) current = btn;
+    const labels = row.assigned.length ? row.assigned : row.sources;
+    skillNode('small', labels.slice(0,3).join(', ') + (labels.length>3 ? ' +' + (labels.length-3) : ''), btn);
+    btn.onclick = () => {
+      current.setAttribute('aria-pressed','false');
+      current = btn;
+      btn.setAttribute('aria-pressed','true');
+      skillName = row.name;
+      showSkill(row);
+    };
+  }
+  showSkill(selected);
+  current.scrollIntoView({block:'nearest'});
+}
+function showSkill(row) {
+  const detail = $('skillDetail');
+  detail.replaceChildren();
+  detail.scrollTop = 0;
+  const line = () => {
+    const div = skillNode('div','',detail);
+    div.className = 'skillLine';
+    return div;
+  };
+  skillNode('h3', row.name, detail);
+  if (row.reports) {
+    for (const r of row.reports) {
+      const div = line();
+      skillNode('span', r.agent, div);
+      skillNode('small', [r.session,new Date(r.at*1000).toLocaleTimeString()].filter(Boolean).join(' · '), div);
+    }
+    return;
+  }
+  for (const a of row.sources.filter(a => a.endsWith('(built-in)') || ['Shared library', 'Comes with Relay'].includes(a))) {
+    skillNode('small', a + ' · Read only', detail);
+  }
+  const options = skillData.agents.filter(a => !row.assigned.includes(a));
+  if (options.length) {
+    const from = line();
+    skillNode('span','Copy from',from);
+    const src = skillSelect(from,'Copy from',row.sources);
+    if (row.sources.includes($('skillFilter').value)) src.value = $('skillFilter').value;
+    const to = line();
+    skillNode('span','To',to);
+    const dst = skillSelect(to,'Assign to',options);
+    const missing = options.filter(a => a !== 'Shared (.agents)');
+    if (missing.length > 1) dst.add(new Option('All agents','*'),0);
+    const placeholder = new Option('Choose agent','',true,true);
+    placeholder.disabled = true;
+    dst.add(placeholder,0);
+    dst.value = '';
+    const add = skillNode('button','Add',to);
+    add.disabled = true;
+    dst.onchange = () => { add.disabled = !dst.value; };
+    add.onclick = () => dst.value === '*' ? changeSkill(row,'addAll',missing.join(', '),src.value) : changeSkill(row,'add',dst.value,src.value);
+  }
+  for (const a of row.assigned) {
+    const div = line();
+    skillNode('span',a,div);
+    const remove = skillNode('button','Remove',div);
+    remove.setAttribute('aria-label','Remove from ' + a);
+    remove.onclick = () => changeSkill(row,'remove',a);
+  }
+  if (row.assigned.length > 1) {
+    const all = skillNode('button','Remove from all',detail);
+    all.className = 'skillRemove';
+    all.onclick = () => changeSkill(row,'removeAll');
+  }
+}
+async function changeSkill(row, action, agent, source) {
+  if (skillBusy) return;
+  const targets = agent ? [agent] : row.assigned;
+  const shared = targets.includes('Shared (.agents)') ?
+    ' This changes the shared folder for every agent that reads it.' :
+    row.assigned.includes('Shared (.agents)') ? ' The shared copy will remain available to agents that read it.' : '';
+  const prompt = action.startsWith('add') ? 'Copy ' + row.name + ' from ' + source + ' to ' + agent + '?' :
+    'Remove ' + row.name + ' from ' + targets.join(', ') + '? Relay will archive the removed folders.';
+  if (!confirm(prompt + shared)) return;
+  await readSkills({name:row.name, revision:row.revision, action, agent, source});
+}
+async function readSkills(change) {
+  if (skillBusy) return;
+  skillBusy = true;
+  $('skillBody').inert = true;
+  $('skillStatus').textContent = change ? 'Updating skill folders…' : 'Reading skills…';
+  let saved = false;
+  try {
+    if (change) {
+      await postJSON('/api/skills', change);
+      saved = true;
+    }
+    const r = await fetch('/api/skills');
+    const data = await r.json();
+    if (!r.ok) throw Error(data.error || 'Cannot read skills');
+    skillData = data;
+    skillFilters();
+    if (saved) $('skillStatus').textContent = change.name + (change.action.startsWith('add') ?
+      ' added to ' + change.agent : ' archived') + ' · ' + $('skillStatus').textContent;
+  } catch(e) {
+    $('skillStatus').textContent = (saved ? 'Saved. Refresh failed. ' : '') + e.message;
+  } finally {
+    skillBusy = false;
+    $('skillBody').inert = false;
+  }
+}
+$('openSkills').onclick = () => { $('skillPanel').showModal(); readSkills(); };
+$('skillClose').onclick = () => $('skillPanel').close();
+$('skillRefresh').onclick = () => readSkills();
+$('skillView').onchange = () => { if (skillData) skillFilters(); };
+$('skillQuery').oninput = $('skillFilter').onchange = renderSkills;
 $('setClose').onclick = () => $('settings').close();
 $('settings').onclick = event => { if (event.target === $('settings')) $('settings').close(); };
 
@@ -2324,6 +2717,7 @@ function fileUnderThread(text, hasImages) {
 function closeThread() {
   if (!workThread) return;
   workThread = 0;
+  updateTargetLabel();
   $('threadBar').hidden = true;
   applyMessageFilters();
   $('messages').scrollTop = $('messages').scrollHeight;
@@ -2357,12 +2751,13 @@ async function loadWork() {
   const request = ++workRequest, forRoom = room, agent = viewerAgent();
   try {
     const r = await fetch('/api/work?' + new URLSearchParams({room: forRoom, agent}));
-    if (request !== workRequest || forRoom !== room) return;
+    // Before anything is shown, an answer that a newer request has overtaken is still better than none.
+    if ((workReady && request !== workRequest) || forRoom !== room) return;
     // A server that has not been restarted yet has no such route: the page stays chat only.
     if (r.status === 404) return;
     if (!r.ok) throw Error('Could not load Work.');
     const data = await r.json();
-    if (request !== workRequest || !Array.isArray(data.work) || !Array.isArray(data.needs)) return;
+    if ((workReady && request !== workRequest) || forRoom !== room || !Array.isArray(data.work) || !Array.isArray(data.needs)) return;
     const started = data.work.find(item => item.state === 'working' &&
       workItems.some(old => old.id === item.id && old.state !== 'working'));
     if (started && !sessionStorage.getItem('relay-first-working')) {
@@ -2450,21 +2845,20 @@ function workRow(item, scope = 'w') {
   return entry;
 }
 
-// One card for something that waits on the viewer: project and reference, the ask in bold, who and how long ago.
-function askCard(project, ref, ask, who, seconds, extra) {
+// One card for something that waits on the viewer: project, reference and time, then who wants what.
+function askCard(need) {
   const card = el('li', 'ask-card');
   const top = el('div', 'card-top');
-  const name = project ? formatProjectName(project) : 'Unassigned project';
-  top.append(el('span', 'row-badge', name, name), el('span', 'card-ref', ref), el('span', 'status-chip', 'Open', 'Not answered yet'));
-  const meta = el('div', 'ask-meta');
-  meta.append(el('b', '', who), el('span', '', dashboardAge(seconds) + ' · ' + clockTime(seconds), dashboardTime(seconds)));
-  if (extra) meta.append(el('span', 'status-chip', extra, 'Why this is waiting on you'));
-  card.append(top, el('strong', 'ask', ask));
-  return {card, meta};
+  const name = need.project ? formatProjectName(need.project) : 'Unassigned project';
+  top.append(el('span', 'row-badge', name, name), el('span', 'card-ref', need.ref),
+    el('span', 'when', dashboardAge(need.created) + ' · ' + clockTime(need.created), dashboardTime(need.created)));
+  card.append(top, el('strong', 'ask', need.want));
+  return card;
 }
 
-function notForMeButton(key, onClick, className, title) {
-  const button = el('button', className || '', 'Not for me', title || 'Clear this for you. The message stays in chat.');
+// Runs one request: off while it runs, back on with the error shown if it fails.
+function actionButton(label, key, onClick, className, title) {
+  const button = el('button', className || '', label, title);
   button.type = 'button';
   button.dataset.key = key;
   button.onclick = async () => {
@@ -2481,15 +2875,19 @@ function notForMeButton(key, onClick, className, title) {
   return button;
 }
 
-async function notForMe(ids) {
+const dismissButton = (key, onClick, className, title) =>
+  actionButton('Dismiss', key, onClick, className, title || 'Take this off your list. The message stays in chat.');
+
+async function dismissNeeds(ids) {
   for (const id of [].concat(ids)) {
     await postJSON('/api/work', {agent: viewerAgent(), dismiss: id});
   }
   await loadWork();
 }
 
-function decisionCard(item) {
-  const {card, meta} = askCard(item.project, 'W-' + item.id, item.title, item.latest?.agent || item.owner || 'No owner', item.heard);
+function decisionCard(need) {
+  const item = need.work, card = askCard(need), meta = el('div', 'ask-meta');
+  card.append(el('div', 'ask-text', item.title));
   if (item.latest) {
     const said = item.latest.text, own = item.latest.agent + ': ';
     card.append(el('div', 'work-latest', said.startsWith(own) ? said.slice(own.length) : said, said));
@@ -2498,67 +2896,62 @@ function decisionCard(item) {
   meta.append(editButton(item, 'd'));
   const review = el('button', 'review-thread grow', 'Review conversation');
   review.type = 'button';
-  review.dataset.key = 'd:review:' + item.id;
+  review.dataset.key = need.key;
   review.onclick = () => openThread(item.id);
   meta.append(review);
-  meta.append(notForMeButton('d:skip:' + item.id, async () => {
+  meta.append(dismissButton('d:skip:' + item.id, async () => {
     await postJSON('/api/work', {agent: viewerAgent(), id: item.id, state: item.owner ? 'working' : 'open'});
     await loadWork();
-  }, '', 'This is no longer waiting on you. The assignment stays.'));
+  }, '', 'Take this off your list. The assignment stays.'));
   card.append(meta);
   return card;
 }
 
 function needRow(need) {
-  // The first line, cut at a word near 160 characters, is the ask; any rest stays one click away.
-  const full = String(need.text || ''), nl = full.indexOf('\n');
-  const line = nl < 0 ? full : full.slice(0, nl);
-  const space = line.length > 160 ? full.lastIndexOf(' ', 160) : -1;
-  const cut = line.length > 160 ? (space > 60 ? space : 160) : line.length;
-  const {card: entry, meta: head} = askCard(need.project, '#' + need.id, full.slice(0, cut) + (cut < line.length ? '\u2026' : ''), need.agent, need.created, need.reason);
-  const show = el('button', 'grow', 'Open in chat');
-  show.type = 'button';
-  show.dataset.key = 'o:' + need.id;
-  show.onclick = () => jumpToMessage(need.id);
-  head.append(show);
-  const rest = full.slice(cut).trim();
-  const text = el('div', 'need-text' + (openNeeds.has(need.id) ? ' open' : ''), rest, 'Click to show or hide the whole message');
+  const entry = askCard(need);
+  const text = el('div', 'need-text' + (openNeeds.has(need.id) ? ' open' : ''), need.text, 'Click to show or hide the whole message');
   text.onclick = () => {
     if (String(getSelection())) return;
     if (text.classList.toggle('open')) openNeeds.add(need.id); else openNeeds.delete(need.id);
   };
+  // Every answer goes to the agent that asked, in the project it asked from.
+  const answer = async value => {
+    await postJSON('/api/messages', {agent: viewerAgent(), room, text: 'Re #' + need.id + ': ' + value,
+      recipient: need.who, project: need.project || 'shared', reply_to: need.id});
+    needDrafts.delete(need.id);
+    await loadWork();
+  };
   const form = el('form', 'need-reply');
   const input = el('input');
   input.maxLength = 8000;
-  input.placeholder = 'Reply to ' + need.agent;
-  input.setAttribute('aria-label', 'Reply to ' + need.agent + ' about message ' + need.id);
-  input.dataset.key = 'r:' + need.id;
+  input.placeholder = 'Reply to ' + need.who;
+  input.setAttribute('aria-label', 'Reply to ' + need.who + ' about message ' + need.id);
+  input.dataset.key = need.key;
   input.value = needDrafts.get(need.id) || '';
   input.oninput = () => needDrafts.set(need.id, input.value);
-  const send = el('button', '', 'Reply');
+  const send = el('button', need.label === 'Approval' ? '' : 'review-thread', 'Reply');
   form.onsubmit = async event => {
     event.preventDefault();
     const value = input.value.trim();
     if (!value || send.disabled) return;
     send.disabled = true;
     try {
-      await postJSON('/api/messages', {agent: viewerAgent(), room, text: 'Re #' + need.id + ': ' + value,
-        recipient: need.agent, project: need.project || 'shared'});
-      needDrafts.delete(need.id);
+      await answer(value);
       $('error').textContent = '';
-      await loadWork();
     } catch (err) {
       $('error').textContent = err.message;
       send.disabled = false;
     }
   };
-  form.append(input, send, notForMeButton('d:' + need.id, async () => {
-    await postJSON('/api/work', {agent: viewerAgent(), dismiss: need.id});
-    await loadWork();
-  }));
-  entry.append(head);
-  if (rest) entry.append(text);
-  entry.append(form);
+  if (need.label === 'Approval') form.append(
+    actionButton('Approve', 'y:' + need.id, () => answer('Approved.'), 'review-thread', 'Tell ' + need.who + ' yes'),
+    actionButton('Decline', 'n:' + need.id, () => answer('Declined.'), '', 'Tell ' + need.who + ' no'));
+  const show = el('button', '', 'Open in chat');
+  show.type = 'button';
+  show.dataset.key = 'o:' + need.id;
+  show.onclick = () => jumpToMessage(need.id);
+  form.append(input, send, show, dismissButton('d:' + need.id, () => dismissNeeds(need.id)));
+  entry.append(text, form);
   return entry;
 }
 
@@ -2581,7 +2974,7 @@ function renderProjectGraphs() {
     return waiting(b[1]) - waiting(a[1]) || b[1].length - a[1].length || a[0].localeCompare(b[0]);
   });
   const max = Math.max(1, ...rows.map(([, items]) => items.length));
-  const buttons = rows.map(([key, items]) => {
+  const buttons = rows.filter(([, items]) => items.length).map(([key, items]) => {
     const name = key ? formatProjectName(key) : 'Unassigned project';
     const row = el('button', 'graph-row');
     row.type = 'button';
@@ -2618,6 +3011,20 @@ function renderProjectGraphs() {
   $('graphItems').replaceChildren(...(selected?.length ? selected.map(item => workRow(item, 'g')) : [el('li','none','No assignments')]));
 }
 
+// The one list of what waits on the viewer, newest first. Every count, card and alert reads it.
+function needsYou() {
+  const wants = {Approval: ' wants your approval', Decision: ' needs a decision'};
+  const rows = workNeeds.map(n => ({key: 'r:' + n.id, ref: '#' + n.id, id: n.id, who: n.agent, want: n.agent + (wants[n.reason] || ' needs you'),
+    label: n.reason || 'Needs you', project: n.project, text: String(n.text || ''), created: n.created}));
+  if (viewerAgent().toLowerCase() === OWNER.toLowerCase()) for (const w of workItems) {
+    if (w.state !== NEEDS_STATE) continue;
+    const who = [w.latest?.agent, w.owner].find(name => name && !isOwnerName(name));
+    rows.push({key: 'd:review:' + w.id, ref: 'W-' + w.id, work: w, want: who ? who + ' needs you' : 'Needs you',
+      label: 'Needs you', who: who || 'Assignment', project: w.project, text: w.title, created: w.heard});
+  }
+  return rows.sort((a, b) => b.created - a.created);
+}
+
 function renderWork() {
   const snapshot = JSON.stringify([workItems, workNeeds, projectsList.map(p => [p.slug, p.name]), viewerAgent(), Math.floor(Date.now() / 60000)]);
   if (snapshot === workSnapshot) return;
@@ -2625,25 +3032,19 @@ function renderWork() {
   const focused = document.activeElement, key = $('work').contains(focused) ? focused.dataset.key : '';
   const caret = key && focused.selectionStart;
   document.querySelectorAll('.viewer-name').forEach(node => { node.textContent = viewerAgent(); });
-  const waiting = item => viewerAgent().toLowerCase() === OWNER.toLowerCase() && item.state === NEEDS_STATE;
-  const decisions = workItems.filter(waiting);
-  const count = decisions.length + workNeeds.length;
+  const needs = needsYou(), count = needs.length, waiting = new Set(needs.map(n => n.work));
   $('needsBadge').hidden = !count;
   $('needsBadge').textContent = String(count);
   document.title = (count ? '(' + count + ') ' : '') + 'Kinestrand Relay';
 
   $('attentionCount').textContent = count ? String(count) : '';
   $('attentionEmpty').hidden = !!count;
-  $('decisionHeading').hidden = !decisions.length;
-  $('decisionList').hidden = !decisions.length;
-  $('decisionList').replaceChildren(...decisions.map(decisionCard));
+  $('needsList').hidden = !count;
+  $('needsList').replaceChildren(...needs.map(n => n.work ? decisionCard(n) : needRow(n)));
   renderProjectGraphs();
-  $('replyHeading').hidden = !workNeeds.length;
-  $('needsList').hidden = !workNeeds.length;
-  $('needsList').replaceChildren(...workNeeds.map(needRow));
-  attentionAlert(decisions, workNeeds);
+  attentionAlert(needs);
   const rank = {[NEEDS_STATE]: 0, blocked: 1, working: 2, open: 3};
-  const open = workItems.filter(w => w.state !== 'shipped' && !waiting(w)).sort((a, b) => rank[a.state] - rank[b.state] || b.id - a.id);
+  const open = workItems.filter(w => w.state !== 'shipped' && !waiting.has(w)).sort((a, b) => rank[a.state] - rank[b.state] || b.id - a.id);
   $('otherCount').textContent = open.length || '';
   const shipped = workItems.filter(w => w.state === 'shipped');
   $('workList').replaceChildren(...(open.length ? open.map(item => workRow(item, 'w')) : [el('li', 'none', 'No open assignments')]));
@@ -2806,8 +3207,6 @@ setInterval(renderDashboard, 60000);
 
 // ---- Relay upgrade 2026-12-20: project rollups, pinned Paul items, compact agent FYI, synced settings, agent states ----
 const loadedMessages = new Map();
-let reportedStates = [];
-const REPORT_ORDER = {blocked: 0, done: 1, working: 2, idle: 3};
 const REPORT_LABEL = {blocked: 'blocked', done: 'done', working: 'working', idle: 'idle'};
 
 function isOwnerName(name) {
@@ -2827,11 +3226,14 @@ const oneLine = text => String(text || '').replace(/\s+/g, ' ').trim();
 
 function setReportedStates(rows) {
   if (!Array.isArray(rows)) return;
+  // A window that closes never says it stopped, so "working" lasts two hours from its last report.
+  const stale = r => r.state.toLowerCase() === 'working' && Date.now() / 1000 - Number(r.updated) > 7200;
   const clean = rows.filter(r => r && typeof r.agent === 'string' && typeof r.state === 'string')
     .map(r => ({agent: r.agent, session: String(r.session || ''), project: String(r.project || 'shared').toLowerCase(),
-      state: r.state.toLowerCase(), message_id: Number(r.message_id) || 0, updated: Number(r.updated) || 0, read: r.read === true}));
+      state: stale(r) ? 'idle' : r.state.toLowerCase(), message_id: Number(r.message_id) || 0, updated: Number(r.updated) || 0, read: r.read === true}));
   if (JSON.stringify(clean) === JSON.stringify(reportedStates)) return;
   reportedStates = clean;
+  renderDashboard();
   renderProjectTree();
   renderAgents(knownAgents);
   decorateMessages();
@@ -2839,7 +3241,11 @@ function setReportedStates(rows) {
 }
 
 // Messages from the viewer to an agent that the agent has not answered yet (same rule as the hub's Paul-first check).
+// Every project row asks, so one answer is kept until a message arrives or the viewer or room changes.
+let unanswered = {key: '', rows: []};
 function unansweredViewerMessages() {
+  const key = [room, cursor, loadedMessages.size, ...viewerNames()].join('\n');
+  if (unanswered.key === key) return unanswered.rows;
   const open = new Map(); // id -> {m, targets:Set}
   for (const m of [...loadedMessages.values()].sort((a, b) => a.id - b.id)) {
     const from = String(m.agent || '');
@@ -2856,28 +3262,24 @@ function unansweredViewerMessages() {
       if (cited.has(id) || toViewer) open.delete(id);
     }
   }
-  return [...open.values()].map(item => item.m);
+  unanswered = {key, rows: [...open.values()].map(item => item.m)};
+  return unanswered.rows;
 }
 
 function projectRollup(slug) {
   const project = String(slug || '').toLowerCase();
-  const needs = workNeeds.filter(n => String(n.project || 'shared').toLowerCase() === project);
-  const states = reportedStates.filter(s => s.project === project);
-  const blocked = states.filter(s => s.state === 'blocked');
-  const needsIds = new Set(needs.map(n => n.id));
-  const needsCount = needs.length + blocked.filter(s => !needsIds.has(s.message_id)).length;
-  const working = new Set(states.filter(s => s.state === 'working').map(s => s.agent.toLowerCase()));
-  // Agents that never report a state: online and posted in this project in the last 15 minutes.
-  for (const [key, report] of latestByPair) {
+  const needsCount = needsYou().filter(n => projOf(n) === project).length;
+  const states = reportedStates.filter(s => s.project === project && !isAgentHidden(s.agent, project));
+  const blocked = states.filter(s => s.state === 'blocked' && !s.read);
+  const names = states.map(s => s.agent);
+  for (const key of latestByPair.keys()) {
     const [agent, proj] = key.split('\n');
-    if (proj !== project || isOwnerName(agent) || viewerNames().includes(agent.toLowerCase())) continue;
-    if (states.some(s => s.agent.toLowerCase() === agent.toLowerCase())) continue;
-    const known = knownAgents.find(a => a.name === agent);
-    if (known && known.online && Date.now() / 1000 - report.created < 900) working.add(agent.toLowerCase());
+    if (proj === project && !isOwnerName(agent) && !viewerNames().includes(agent.toLowerCase()) && !isAgentHidden(agent, project)) names.push(agent);
   }
-  const done = states.filter(s => s.state === 'done' && !s.read);
+  const working = new Set(names.filter(name => isWorking(name, project)).map(name => name.toLowerCase()));
+  const done = states.filter(doneForViewer);
   const waiting = unansweredViewerMessages().filter(m => projOf(m) === project);
-  return {needsCount, working, done, waiting, states};
+  return {needsCount, blocked, working, done, waiting, states};
 }
 
 function stateBadge(s) {
@@ -2888,15 +3290,22 @@ function stateBadge(s) {
   return badge;
 }
 
-function seenButton(s) {
-  const b = el('button', 'seen-btn', 'Seen', 'Mark ' + s.agent + "'s done result as seen");
+// Done and blocked reports stay until the viewer marks them seen or clears them.
+// A "done" whose post never came to this viewer is a hand-off between agents, not a result to read.
+function doneForViewer(s) { return s.state === 'done' && !s.read && (!s.message_id || loadedMessages.has(s.message_id)); }
+function canClear(s) { return doneForViewer(s) || (!s.read && s.state === 'blocked'); }
+
+function seenButton(s, all = false) {
+  const b = s.state === 'blocked' ? el('button', 'seen-btn', 'Clear', 'Clear ' + s.agent + "'s blocked report")
+    : el('button', 'seen-btn', 'Seen', 'Mark ' + s.agent + "'s done result as seen");
   b.type = 'button';
   b.onclick = async event => {
     event.stopPropagation();
     b.disabled = true;
     try {
       const body = {agent: s.agent, project: s.project};
-      if (s.message_id) body.message_id = s.message_id;
+      if (s.message_id && !all) body.message_id = s.message_id;
+      if (s.session && !all) body.session = s.session;
       const out = await postJSON('/api/agent_state/seen', body);
       if (Array.isArray(out.agent_states)) setReportedStates(out.agent_states);
       else refreshStates();
@@ -2905,21 +3314,50 @@ function seenButton(s) {
   return b;
 }
 
+function needsButton(count) {
+  const b = el('button', 'rl-needs', count + ' needs you', 'Open the Work inbox');
+  b.type = 'button';
+  b.onclick = event => {
+    event.stopPropagation();
+    if ($('roomControls').matches(':popover-open')) $('roomControls').hidePopover();
+    closeThread();
+    showView('work');
+  };
+  return b;
+}
+
+// A count under a project opens the agent list on exactly those agents.
+function countButton(count, state, slug) {
+  const word = STATES[state][0].toLowerCase();
+  const b = el('button', 'rl-count rl-' + word, count + ' ' + word, 'Show these agents');
+  b.type = 'button';
+  b.onclick = () => {
+    if ($('roomControls').matches(':popover-open')) $('roomControls').hidePopover();
+    filterAgents(slug.toLowerCase(), state);
+    $('agentDashboard').scrollIntoView({block: 'nearest'});
+    $('agentDashboard').querySelector('.card')?.focus({preventScroll: true});
+  };
+  return b;
+}
+
+let anyProjectOpen = false;
+$('foldAll').onclick = () => { prefs.collapsed = anyProjectOpen ? projectsList.map(p => p.slug) : []; savePrefs(); };
 const baseRenderProjectTree = renderProjectTree;
 renderProjectTree = function () {
+  const focused = document.activeElement?.closest('.pfold')?.closest('li').dataset.slug;
   baseRenderProjectTree();
+  let foldable = 0;
+  anyProjectOpen = false;
   for (const li of $('projectTree').querySelectorAll('li[role=treeitem]')) {
     const row = li.querySelector(':scope > .prow');
-    if (!row) continue;
-    const nameNode = row.querySelector('.pname');
-    const project = projectsList.find(p => (p.name || p.slug) === nameNode?.textContent && (p.paths || p.slug) === nameNode?.title)
-      || projectsList.find(p => (p.name || p.slug) === nameNode?.textContent);
-    if (!project) continue;
+    const project = projectsList.find(p => p.slug === li.dataset.slug);
+    if (!row || !project) continue;
     const r = projectRollup(project.slug);
     const parts = [];
-    if (r.needsCount) parts.push(el('span', 'rl-needs', r.needsCount + ' needs you'));
-    if (r.working.size) parts.push(el('span', 'rl-working', r.working.size + ' working'));
-    if (r.done.length) parts.push(el('span', 'rl-done', r.done.length + ' done'));
+    if (r.needsCount) parts.push(needsButton(r.needsCount));
+    if (r.blocked.length) parts.push(countButton(r.blocked.length, 'stuck', project.slug));
+    if (r.working.size) parts.push(countButton(r.working.size, 'working', project.slug));
+    if (r.done.length) parts.push(countButton(r.done.length, 'done', project.slug));
     if (r.waiting.length) parts.push(el('span', 'rl-wait', r.waiting.length + ' awaiting reply'));
     if (parts.length) {
       const line = el('div', 'proll');
@@ -2928,52 +3366,19 @@ renderProjectTree = function () {
       parts.forEach((p, i) => { if (i) line.append(el('span', '', '·')); line.append(p); });
       row.after(line);
     }
-    // Working (and blocked/done) agents stay listed inside their project instead of disappearing into a separate list.
-    const agents = new Map();
-    for (const s of r.states) {
-      const key = s.agent.toLowerCase();
-      if (isAgentHidden(s.agent, project.slug)) continue;
-      if (!agents.has(key) || (REPORT_ORDER[s.state] ?? 9) < (REPORT_ORDER[agents.get(key).state] ?? 9)) agents.set(key, s);
-    }
-    for (const key of r.working) {
-      if (!agents.has(key) && !isAgentHidden(key, project.slug)) {
-        const known = knownAgents.find(a => a.name.toLowerCase() === key);
-        agents.set(key, {agent: known ? known.name : key, session: '', project: project.slug, state: 'working', message_id: 0, updated: 0, read: true, guessed: true});
-      }
-    }
-    const active = [...agents.values()].filter(s => s.state !== 'idle' && !(s.state === 'done' && s.read))
-      .sort((a, b) => ((REPORT_ORDER[a.state] ?? 9) - (REPORT_ORDER[b.state] ?? 9)) || a.agent.localeCompare(b.agent));
-    if (active.length) {
-      const ul = el('ul', 'pagents');
-      ul.dataset.project = project.slug;
-      ul.setAttribute('aria-label', 'Agents on ' + (project.name || project.slug));
-      for (const s of active) {
-        const item = el('li');
-        item.dataset.agent = s.agent;
-        const badge = stateBadge(s);
-        if (s.guessed) { badge.textContent = 'working (guessed)'; badge.title = s.agent + ' has not reported a state; guessed from recent posts'; }
-        item.append(el('span', 'an', s.agent + (s.session && !s.session.startsWith('mcp-') ? ' (' + s.session + ')' : ''), s.agent), badge);
-        if (s.state === 'done' && !s.read) item.append(seenButton(s));
-        ul.append(item);
-      }
-      (li.querySelector(':scope > .proll') || row).after(ul);
-    }
+    if (!parts.length && !li.querySelector(':scope > ul[role=group]')) continue;
+    foldable++;
+    li.classList.add('can-fold');
+    if (!li.closest('.folded')) anyProjectOpen = true;
+    if (!li.classList.contains('folded')) continue;
+    // A collapsed row still counts what needs the viewer, its sub-projects included.
+    const inside = [li, ...li.querySelectorAll('li[role=treeitem]')].map(node => node.dataset.slug.toLowerCase());
+    const total = needsYou().filter(n => inside.includes(projOf(n))).length;
+    if (total) row.querySelector('.pmenu-btn').before(needsButton(total));
   }
-};
-
-const baseRenderAgentsUpgrade = renderAgents;
-renderAgents = function (agents) {
-  baseRenderAgentsUpgrade(agents);
-  if (!reportedStates.length) return;
-  for (const row of $('agents').querySelectorAll('.agent')) {
-    const name = row.querySelector('span:nth-child(2)')?.textContent || '';
-    const mine = reportedStates.filter(s => s.agent.toLowerCase() === name.toLowerCase())
-      .sort((a, b) => ((REPORT_ORDER[a.state] ?? 9) - (REPORT_ORDER[b.state] ?? 9)) || b.updated - a.updated);
-    if (!mine.length) continue;
-    const badge = stateBadge(mine[0]);
-    badge.title += ' · ' + formatProjectName(mine[0].project);
-    row.querySelector('.arm')?.before(badge);
-  }
+  $('foldAll').hidden = !foldable;
+  $('foldAll').textContent = anyProjectOpen ? 'Collapse all' : 'Expand all';
+  if (focused) $('projectTree').querySelector('li[data-slug="' + CSS.escape(focused) + '"]>.prow>.pfold')?.focus({preventScroll: true});
 };
 
 function isCompactFYI(m, row) {
@@ -2990,6 +3395,18 @@ function isCompactFYI(m, row) {
 }
 
 function decorateMessages() {
+  // A citation is evidence of a response in Relay, not a receipt from a native app.
+  const citations = new Map();
+  for (const post of loadedMessages.values()) {
+    if (viewerNames().includes(post.agent.toLowerCase())) continue;
+    for (const match of String(post.text || '').matchAll(/(?<![\w#/&-])#(\d{1,9})(?![\w])/g)) {
+      const id = Number(match[1]);
+      const original = loadedMessages.get(id);
+      if (!original || post.id <= id || projOf(post) !== projOf(original)) continue;
+      if (!citations.has(id)) citations.set(id, new Map());
+      citations.get(id).set(post.agent, post.id);
+    }
+  }
   for (const row of $('messages').querySelectorAll('.message')) {
     const m = loadedMessages.get(Number(row.dataset.id));
     if (!m) continue;
@@ -3017,6 +3434,15 @@ function decorateMessages() {
     }
     const st = reportedStates.find(s => s.message_id === m.id);
     const content = row.querySelector(':scope > div:not(.avatar)');
+    if (content && row.classList.contains('mine')) {
+      let proof = content.querySelector('.route-proof');
+      if (!proof) { proof = el('div', 'route-proof'); content.append(proof); }
+      const refs = citations.get(m.id);
+      const label = refs ? 'Cited by ' + [...refs].map(([name,id]) => name + ' #' + id).join(', ') : 'Read unconfirmed';
+      if (proof.textContent !== label) proof.textContent = label;
+      const result = $('routeResult');
+      if (refs && result.dataset.id === String(m.id)) result.textContent = result.textContent.replace(/ · (Read unconfirmed|Cited by .*)$/, ' · ' + label);
+    }
     const existing = content?.querySelector('.msg-state');
     if (st && content) {
       const badge = stateBadge(st);
@@ -3024,7 +3450,7 @@ function decorateMessages() {
       if (existing) existing.replaceWith(badge); else content.querySelector('.name')?.after(badge);
       const oldSeen = content.querySelector('.msg-seen');
       if (oldSeen) oldSeen.remove();
-      if (st.state === 'done' && !st.read) { const b = seenButton(st); b.classList.add('msg-seen', 'msg-state'); badge.after(b); }
+      if (canClear(st)) { const b = seenButton(st); b.classList.add('msg-seen', 'msg-state'); badge.after(b); }
     } else if (existing) {
       existing.remove();
       content.querySelector('.msg-seen')?.remove();
@@ -3039,16 +3465,14 @@ function currentChatProject() {
 }
 
 function renderPinned() {
+  updateTargetLabel();
   const panel = $('pinnedPanel');
   if (!panel) return;
-  const project = currentChatProject();
+  const project = workThread ? composeProject() : currentChatProject();
   const inProject = p => !project || String(p || 'shared').toLowerCase() === project;
-  const items = [];
-  for (const n of workNeeds) {
-    if (inProject(n.project)) items.push({kind: 'needs', id: n.id, who: n.agent, text: n.text, label: n.reason || 'Needs you', created: n.created});
-  }
+  const items = needsYou().filter(n => inProject(n.project)).map(n => ({kind: 'needs', ...n}));
   for (const s of reportedStates) {
-    if (s.state === 'done' && !s.read && inProject(s.project) && !items.some(i => i.id === s.message_id)) {
+    if (doneForViewer(s) && inProject(s.project) && !items.some(i => i.id === s.message_id)) {
       const m = loadedMessages.get(s.message_id);
       items.push({kind: 'done', id: s.message_id, who: s.agent, text: m ? m.text : 'Reported done', label: 'Done · new', created: s.updated, state: s});
     }
@@ -3060,17 +3484,21 @@ function renderPinned() {
   list.replaceChildren();
   for (const item of items) {
     const li = el('li', 'pin-' + item.kind);
-    li.dataset.id = item.id;
+    li.dataset.id = item.id || item.ref;
     const open = el('button', 'pin-open');
     open.type = 'button';
-    open.title = 'Open #' + item.id + ' in the chat';
+    open.title = 'Open ' + (item.ref || '#' + item.id) + ' in the chat';
     open.append(el('span', 'pin-kind', item.label), el('span', 'pin-who', item.who), el('span', 'pin-text', oneLine(item.text)));
-    open.onclick = () => item.id && jumpToMessage(item.id);
+    open.onclick = () => item.work ? openThread(item.work.id) : item.id && jumpToMessage(item.id);
     li.append(open);
     if (item.state) li.append(seenButton(item.state));
     list.append(li);
   }
   const chatHidden = $('messages').hidden;
+  if (items.length && !chatHidden && !panel.dataset.initialized) {
+    panel.open = items.length <= 2;
+    panel.dataset.initialized = 'yes';
+  }
   panel.hidden = !items.length || chatHidden;
   $('pinnedCount').textContent = items.length ? String(items.length) : '';
   $('pinnedTitle').textContent = 'Pinned for ' + viewerLabel() + (project ? ' · ' + formatProjectName(project) : '');
@@ -3106,7 +3534,7 @@ function applyHubPrefs(hub) {
   try {
     if (hub.relay && typeof hub.relay === 'object' && !Array.isArray(hub.relay)) {
       prefs = {...hub.relay};
-      for (const k of ['order', 'hidden', 'removed', 'agentHidden']) if (!Array.isArray(prefs[k])) prefs[k] = [];
+      for (const k of ['order', 'hidden', 'removed', 'agentHidden', 'collapsed']) if (!Array.isArray(prefs[k])) prefs[k] = [];
       for (const k of ['parent', 'icon', 'color', 'agentProjHidden']) if (!prefs[k] || typeof prefs[k] !== 'object' || Array.isArray(prefs[k])) prefs[k] = {};
       try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch {}
       applyText();
@@ -3166,7 +3594,7 @@ append = function (rows) {
   renderPinned();
 };
 const baseResetUpgrade = resetVisibleReports;
-resetVisibleReports = function () { loadedMessages.clear(); baseResetUpgrade(); };
+resetVisibleReports = function () { replyRoute = null; $('routeResult').textContent = ''; loadedMessages.clear(); baseResetUpgrade(); };
 const baseWorkUpgrade = renderWork;
 renderWork = function () { baseWorkUpgrade(); renderProjectTree(); renderPinned(); };
 const baseShowViewUpgrade = showView;

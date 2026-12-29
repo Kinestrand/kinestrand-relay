@@ -17,7 +17,7 @@ import time
 import unittest
 from pathlib import Path
 from urllib.request import urlopen, Request
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 os.environ['KINESTRAND_RELAY_OWNER'] = 'Owner'  # fixed so the tests do not depend on local config
 for name in ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR'):
@@ -315,6 +315,123 @@ class ChatTest(unittest.TestCase):
             self.assertEqual([(a, t) for a, t, _ in rows], [('Owner', 'hello everyone'), ('Owner', '@Codex status?')])
             self.assertEqual(rows[0][2], '*')
             self.assertEqual(rows[1][2].lower(), 'codex')
+
+    def test_telegram_answers_land_in_the_project_of_the_alert_they_answer(self):
+        import server
+        from unittest.mock import patch
+
+        def phone(text, alert=''):
+            quoted = {'reply_to_message': {'from': {'is_bot': True}, 'text': alert}} if alert else {}
+            return {'message': {'chat': {'id': 42}, 'from': {'is_bot': False}, 'text': text, **quoted}}
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, 'ROOT', Path(directory)), \
+                patch.object(server, 'registry_path', return_value=self.reg_file), \
+                patch.object(server, 'telegram_settings', return_value=('token', '42')), \
+                patch.object(server, 'telegram_api') as api, \
+                patch.dict(server._telegram, project='', alert=''):
+            server.init_db()
+
+            def ask(agent, project, text, room='general'):
+                with server.connect() as db:
+                    ident = db.execute("INSERT INTO messages(room, agent, text, created, recipient, project, kind) "
+                                       "VALUES(?,?,?,?,'Owner',?,'decision')", (room, agent, text, time.time(), project)).lastrowid
+                api.reset_mock()
+                server.notify_owner(ident, agent, 'Owner', text, project)
+                server.telegram_send_alert()
+                self.assertEqual(server._telegram['alert'], f'#{ident} sent')
+                sent = api.call_args.kwargs
+                self.assertEqual(json.loads(sent['reply_markup']), {'force_reply': True})
+                return ident, sent['text']
+
+            def say(text, alert=''):
+                note = server.telegram_inbound(phone(text, alert), '42')
+                with server.connect() as db:
+                    row = db.execute('SELECT room, agent, text, recipient, project FROM messages ORDER BY id DESC LIMIT 1').fetchone()
+                self.assertEqual(row['agent'], 'Owner')
+                return note, row['project'], row['recipient'], row['text'], row['room']
+
+            def waiting():
+                with server.connect() as db:
+                    return {r['id'] for r in server.viewer_need_rows(db, 'general', 'Owner')}
+
+            with server.connect() as db:
+                db.execute("INSERT INTO projects(slug, name) VALUES('alpha','Alpha App'),('beta','Beta App'),('on-page','On Page')")
+                db.execute("INSERT OR REPLACE INTO room_state(room, project) VALUES('general','on-page')")  # what the web page has open
+                db.execute("INSERT INTO agents(name, seen) VALUES('Codex', 0),('Qwen', 0)")
+            # Before any alert, a message is a new topic: the page's project, and the phone is told which one.
+            note, project, to, _, _ = say('@all good morning')
+            self.assertEqual((project, to), ('on-page', '*'))
+            self.assertIn('On Page', note)
+
+            old, old_alert = ask('Codex', 'alpha', 'Ship alpha?')
+            other, _ = ask('Codex', 'on-page', 'Delete the old folder?')
+            new, new_alert = ask('Qwen', 'beta', 'Ship beta?')
+            self.assertEqual(waiting(), {old, other, new})
+            # An answer to the older alert goes to who asked, in that project, and closes only that question.
+            self.assertEqual(say('yes', old_alert), (True, 'alpha', 'Codex', f'Re #{old}: yes', 'general'))
+            self.assertEqual(waiting(), {other, new})
+            # Naming someone else adds them; the agent who asked still gets the answer. @all reaches everyone.
+            self.assertEqual(say('ask @Codex first', new_alert)[1:3], ('beta', 'Qwen,Codex'))
+            self.assertEqual(say('@all stop', new_alert)[1:3], ('beta', '*'))
+            # A follow-up typed without Reply stays in that conversation's project, and the phone is told so.
+            note, project, to, text, _ = say('and tell me when it is live')
+            self.assertEqual((project, to, text), ('beta', '*', 'and tell me when it is live'))
+            self.assertIn('Beta App', note)
+            # A typed message number beats the conversation. Alerts from before this change carry only the project.
+            self.assertEqual(say(f'#{old} go ahead')[1], 'alpha')
+            self.assertEqual(say('ok', 'Kinestrand Relay: Qwen -> you (beta)\nShip it?')[1], 'beta')
+            # A question from another room is answered in that room.
+            side, elsewhere = ask('Codex', 'alpha', 'Rename it?', room='side')
+            self.assertEqual(say('no', elsewhere)[1:], ('alpha', 'Codex', f'Re #{side}: no', 'side'))
+            # An alert whose message is gone still never loses the owner's words.
+            self.assertEqual(say('hello', 'Kinestrand Relay #99999: Codex -> you (gone)\nHi')[1], 'on-page')
+            # Telegram refusing an alert is visible in the status instead of silent.
+            api.side_effect = HTTPError('u', 400, 'Bad Request', None, None)
+            server.notify_owner(7, 'Codex', 'Owner', 'hi', 'alpha')
+            server.telegram_send_alert()
+            self.assertEqual(server.telegram_status()['alert'], '#7 not sent: HTTPError 400')
+
+    def test_telegram_sends_every_alert_even_when_several_arrive_together(self):
+        import io
+        import queue
+        import server
+        from unittest.mock import patch
+        with patch.object(server, 'telegram_settings', return_value=('token', '42')) as settings, \
+                patch.object(server, 'telegram_api') as api, patch.object(server, '_alerts', queue.Queue()), \
+                patch.object(server.time, 'sleep') as sleep, patch.dict(server._telegram, project='', alert=''):
+            def sent():
+                numbers = [int(server.ALERT_RE.match(c.kwargs['text'])[1]) for c in api.call_args_list]
+                api.reset_mock()
+                return numbers
+
+            for ident in (1, 2, 3):
+                server.notify_owner(ident, 'Codex', 'Owner', 'Ship it?', 'alpha', 'decision')
+            # Whatever the page lists under "Needs you" alerts the phone too, even when the post names nobody.
+            server.notify_owner(4, 'Qwen', '*', 'Pick a name', 'beta', 'approval')
+            server.notify_owner(5, 'Qwen', '*', 'Needs Owner: a logo', 'beta')
+            server.notify_owner(6, 'Qwen', '*', 'hello @owner', 'beta', 'fyi')
+            # Not for the phone: a question between agents, a plain update, the owner's own post.
+            server.notify_owner(7, 'Qwen', 'Codex', 'Which port?', 'beta', 'decision')
+            server.notify_owner(8, 'Qwen', '*', 'Tests pass', 'beta', 'fyi')
+            server.notify_owner(9, 'Owner', '*', '@owner note', 'beta')
+            self.assertEqual(server._alerts.qsize(), 6)
+            # Busy (Telegram names the wait), unreachable twice, then fine: the same alert is kept until it goes, in order.
+            busy = HTTPError('u', 429, 'Too Many Requests', None, io.BytesIO(b'{"parameters":{"retry_after":7}}'))
+            api.side_effect = [None, busy, URLError('down'), URLError('down'), None, None]
+            for _ in range(3):
+                server.telegram_send_alert()
+            self.assertEqual(sent(), [1, 2, 2, 2, 2, 3])
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [7, 4, 8])
+            # A refusal can never succeed, so it is reported and the next alert still goes.
+            api.side_effect = [HTTPError('u', 400, 'Bad Request', None, None), None]
+            server.telegram_send_alert()
+            self.assertEqual(server._telegram['alert'], '#4 not sent: HTTPError 400')
+            server.telegram_send_alert()
+            self.assertEqual((sent(), server._telegram['alert']), ([4, 5], '#5 sent'))
+            # Disconnected while one waits: it ends instead of trying forever.
+            settings.return_value = None
+            server.telegram_send_alert()
+            self.assertEqual((sent(), server._alerts.qsize()), ([], 0))
 
     def test_telegram_pairing_links_the_chat_that_sends_the_code(self):
         import server

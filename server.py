@@ -9,6 +9,7 @@ import hmac
 import importlib.util
 import json
 import os
+import queue
 import re
 import secrets
 import socket
@@ -139,7 +140,8 @@ def telegram_status():
     ensure_pairing()
     cfg = load_config()
     return {'connected': telegram_settings() is not None, 'bot': cfg.get('telegram_bot_name', ''),
-            'pairing_code': _pairing.get('code', ''), 'waiting': bool(_pairing and cfg.get('telegram_bot_token'))}
+            'pairing_code': _pairing.get('code', ''), 'waiting': bool(_pairing and cfg.get('telegram_bot_token')),
+            'alert': _telegram['alert']}
 
 
 def telegram_connect(token):
@@ -172,53 +174,90 @@ def telegram_pair(update, token):
         save_config(telegram_chat_id=chat)
         _pairing.clear()
         telegram_api(token, 'sendMessage', chat_id=chat, text='Connected to Kinestrand Relay. Alerts will arrive here; '
-                     'reply to talk to your agents. Start a message with @AgentName to reach one agent.')
+                     'use Reply on one to answer it. Start a message with @AgentName to reach one agent.')
 
 
-_telegram_last = [0.0]
+# Which project the phone conversation is in, and how the last alert went.
+# ponytail: memory only, so after a restart a message that answers nothing goes to the page's project until the next alert.
+_telegram = {'project': '', 'alert': ''}
+# ponytail: memory only, so a restart while Telegram is unreachable loses the alerts still waiting. The posts stay on the page.
+_alerts = queue.Queue()
+# First line of an alert. Telegram hands it back with a reply. Alerts sent before Dec 28 2026 have no message number.
+ALERT_RE = re.compile(r'Kinestrand Relay(?: #(\d+))?: .+ -> you \((.*)\)$', re.M)
 
 
-def notify_owner(sender, recipient, text, project):
-    """Send the owner a Telegram message when someone else addresses them. Silent if unconfigured or on any failure."""
-    settings = telegram_settings()
-    if not settings or sender.lower() in (OWNER_NAME, 'owner'):
+def notify_owner(ident, sender, recipient, text, project, kind=None):
+    """Queue a Telegram alert for every post that names the owner or is on their "Needs you" list. None is dropped."""
+    if not telegram_settings() or is_owner_name(sender):
         return
     names = {OWNER_NAME, 'owner'}
-    to_owner = bool(names & {n.strip().lower() for n in recipient.split(',')}) or any(
-        f'@{n}' in text.lower() for n in names)
-    now = time.time()
-    if not to_owner or now - _telegram_last[0] < 5:  # at most one alert per 5 seconds
-        return
-    _telegram_last[0] = now
-    body = f'Kinestrand Relay: {sender} -> you ({project})\n{text[:500]}'
+    if (names & {n.strip().lower() for n in recipient.split(',')} or any(f'@{n}' in text.lower() for n in names)
+            or needs_viewer({'agent': sender, 'recipient': recipient, 'text': text, 'kind': kind}, OWNER_LABEL)):
+        _alerts.put((ident, project, f'Kinestrand Relay #{ident}: {sender} -> you ({project})\n{text[:500]}'))
 
-    def send():
+
+def telegram_send_alert():
+    """Send the oldest waiting alert. A busy or unreachable Telegram only delays it; an outright refusal ends it.
+
+    Never raises: a failure shows in the status, as type and code only, since the URL holds the token.
+    """
+    ident, project, body = _alerts.get()
+    pause = 2
+    while settings := telegram_settings():  # disconnected meanwhile: there is no phone to send it to
         try:
-            data = urllib.parse.urlencode({'chat_id': settings[1], 'text': body}).encode()
-            urllib.request.urlopen(urllib.request.Request(
-                f'https://api.telegram.org/bot{settings[0]}/sendMessage', data=data), timeout=10).close()
-        except Exception:  # alerts must never break chat
-            pass
-    threading.Thread(target=send, daemon=True).start()
+            # force_reply opens the phone's answer box as a reply to this alert, so the answer says what it answers.
+            telegram_api(settings[0], 'sendMessage', chat_id=settings[1], text=body, reply_markup='{"force_reply":true}')
+            _telegram.update(project=project, alert=f'#{ident} sent')
+            return
+        except Exception as e:
+            code = getattr(e, 'code', 0)
+            refused = 400 <= code < 500 and code != 429
+            _telegram['alert'] = f'#{ident} {"not sent" if refused else "waiting"}: {type(e).__name__} {code or ""}'.strip()
+            if refused:
+                return
+            wait, pause = pause, min(pause * 2, 60)
+            if code == 429:
+                with contextlib.suppress(Exception):  # Telegram says how many seconds to wait
+                    wait = max(1, int(json.load(e)['parameters']['retry_after']))
+            time.sleep(wait)
+
+
+def telegram_alert_loop():
+    while True:
+        telegram_send_alert()
 
 
 def telegram_inbound(update, chat_id):
-    """Post one Telegram update as the owner. Only the configured chat is accepted; returns True if posted."""
+    """Post one Telegram update as the owner. Only the configured chat is accepted.
+
+    A reply to an alert is posted as the page's Reply does it: in that message's project, to the agent who asked, with
+    its number. Returns False if ignored, True for such a reply, else a line telling the phone where the message went.
+    """
     msg = update.get('message') or {}
     text = (msg.get('text') or '').strip()
     if str((msg.get('chat') or {}).get('id', '')) != chat_id or not text or (msg.get('from') or {}).get('is_bot'):
         return False
-    recipient = '*'
-    m = re.match(r'^@([A-Za-z0-9_.-]{1,80})\s', text)  # "@Agent hello" goes to that agent only
-    if m:
-        recipient = m.group(1)
+    alert = ALERT_RE.match((msg.get('reply_to_message') or {}).get('text') or '')
     with connect() as db:
-        recipient = resolve_recipient(db, recipient, text)
-        project = active_project_for_room(db, 'general')['slug']
+        asked = alert and db.execute('SELECT id, room, agent FROM messages WHERE id=?', (alert[1],)).fetchone()
+        room = asked['room'] if asked else 'general'
+        recipient = resolve_recipient(db, '*', text)
+        if asked and not EVERYONE_RE.search(text):  # the agent who asked always gets the answer
+            recipient = resolve_recipient(db, asked['agent'] + ('' if recipient == '*' else ',' + recipient), text)
+        try:  # same order as an agent's post: message answered, number typed, then the project this conversation is in
+            project = message_project(db, room, TELEGRAM_AGENT, text, '', asked['id'] if asked else None,
+                                      alert[2] if alert else _telegram['project'])
+        except ValueError:
+            project = active_project_for_room(db, room)['slug']
+        if asked:
+            text = f'Re #{asked["id"]}: {text}'
         db.execute('INSERT INTO messages(room, agent, text, created, recipient, project, attachments) VALUES(?, ?, ?, ?, ?, ?, ?)',
-                   ('general', OWNER_LABEL, text[:16000], time.time(), recipient, project, '[]'))
+                   (room, OWNER_LABEL, text[:16000], time.time(), recipient, project, '[]'))
+        name = active_project_for_room(db, room, project=project)['name']
+    _telegram['project'] = project
     bump_state()
-    return True
+    return True if asked else (f'Sent to {"everyone" if recipient == "*" else recipient} in {name}. '
+                               'To answer an alert, use Reply on it.')
 
 
 def telegram_poll_loop():
@@ -242,7 +281,9 @@ def telegram_poll_loop():
                 offset = max(offset, u['update_id'] + 1)
                 settings = telegram_settings()
                 if settings:
-                    telegram_inbound(u, settings[1])
+                    note = telegram_inbound(u, settings[1])
+                    if isinstance(note, str):
+                        telegram_api(token, 'sendMessage', chat_id=settings[1], text=note, disable_notification='true')
                 else:
                     telegram_pair(u, token)
         except Exception:  # network blips must never kill the poller
@@ -903,7 +944,7 @@ def resolve_recipient(db, recipient, text):
     raw_recipient = (recipient or '*').strip()
     if raw_recipient != '*':
         parts = [p.strip().lstrip('@') for p in raw_recipient.split(',') if p.strip().lstrip('@')]
-        if any(p == '*' for p in parts):
+        if any(p.lower() in ('*', 'all', 'everyone') for p in parts):  # "all" is nobody's name: it would reach no one
             return '*'
         if not parts:
             raise ValueError('Recipient must be * or agent name(s)')
@@ -1452,7 +1493,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({'error': 'Open Relay directly on this computer'}, 403)
         try:
             import relay_skills
-            return self.reply(relay_skills.handle(data))
+            return self.reply(relay_skills.handle(data, load_config().get('skill_library')))
         except ValueError as exc:
             return self.reply({'error': str(exc)}, 409)
         except (OSError, RuntimeError, ImportError):
@@ -1944,7 +1985,7 @@ class Handler(BaseHTTPRequestHandler):
                         (name, time.time()),
                     )
                     should_bump = True
-                    notify_owner(name, recipient, text, project)
+                    notify_owner(cur.lastrowid, name, recipient, text, project, kind)
                 else:
                     prev = db.execute('SELECT seen FROM agents WHERE name=?', (name,)).fetchone()
                     was_offline = (prev is None) or (time.time() - prev['seen'] >= 35)
@@ -2274,6 +2315,7 @@ def main():
         uploads_dir().mkdir(parents=True, exist_ok=True)
     init_db()
     threading.Thread(target=telegram_poll_loop, daemon=True).start()
+    threading.Thread(target=telegram_alert_loop, daemon=True).start()
     start_offsite_backup()
     host = bind_host()
     port = listen_port(args.port)

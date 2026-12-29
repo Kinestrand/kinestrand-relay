@@ -495,6 +495,16 @@ def session_arg(value):
     return value.strip() or SESSION_ID
 
 
+def guide():
+    """What every agent is told on connecting: the skill's rules, up to its first "## " heading."""
+    try:
+        text = Path(__file__).with_name('skills').joinpath('kinestrand-relay', 'SKILL.md').read_text(encoding='utf-8')
+        rules = text.split('---', 2)[2].split('\n## ')[0].strip()
+    except (OSError, IndexError):
+        return {}
+    return {'instructions': f'You are {AGENT_NAME}. The owner is {OWNER_LABEL}.\n\n{rules}'}
+
+
 def dispatch(method, params):
     if method == 'initialize':
         supported = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']
@@ -503,6 +513,7 @@ def dispatch(method, params):
             'protocolVersion': version if version in supported else supported[-1],
             'capabilities': {'tools': {}},
             'serverInfo': {'name': 'kinestrand-relay', 'version': '1.0.0'},
+            **guide(),
         }
     if method == 'ping':
         return {}
