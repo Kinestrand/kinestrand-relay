@@ -33,9 +33,7 @@ class ChatTest(unittest.TestCase):
         cls.root = Path(cls.temp.name)
         for name in ('server.py', 'mcp_server.py', 'index.html'):
             shutil.copy(Path(__file__).parent / name, cls.root / name)
-        (cls.root / 'assets').mkdir(exist_ok=True)
-        shutil.copy(Path(__file__).parent / 'assets' / 'kinestrand-relay-icon.svg',
-                    cls.root / 'assets' / 'kinestrand-relay-icon.svg')
+        shutil.copytree(Path(__file__).parent / 'assets', cls.root / 'assets')
         cls.reg_file = cls.root / 'projects.md'
         cls.reg_file.write_text(
             '<!-- REGISTRY:START -->\n'
@@ -575,6 +573,25 @@ class ChatTest(unittest.TestCase):
             self.call('/api/icons/generate', {'what': 'blue triangle'})
         self.assertEqual(failure.exception.code, 404)
 
+    def test_a_browser_can_install_relay_as_an_app(self):
+        with urlopen(self.url + '/') as response:
+            self.assertIn('<link rel="manifest" href="/manifest.json">', response.read().decode('utf-8'))
+        with urlopen(self.url + '/manifest.json') as response:
+            self.assertEqual(response.headers['Content-Type'], 'application/manifest+json')
+            manifest = json.load(response)
+        self.assertEqual((manifest['name'], manifest['start_url'], manifest['display']), ('Kinestrand Relay', '/', 'standalone'))
+        self.assertEqual({(i['sizes'], i['purpose']) for i in manifest['icons']},
+                         {('192x192', 'any'), ('512x512', 'any'), ('512x512', 'maskable')})
+        for icon in manifest['icons']:  # each one is there and as big as the manifest says
+            with urlopen(self.url + icon['src']) as response:
+                self.assertEqual(response.headers['Content-Type'], icon['type'])
+                head = response.read(24)
+            self.assertEqual('%dx%d' % (int.from_bytes(head[16:20], 'big'), int.from_bytes(head[20:24], 'big')), icon['sizes'])
+        for path in ('/icons/', '/icons/../../server.py', '/icons/icon-1.png'):
+            with self.assertRaises(HTTPError) as failure:
+                urlopen(self.url + path)
+            self.assertEqual(failure.exception.code, 404)
+
     def test_owner_single_quote_escaping_and_long_owner_state(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -645,6 +662,9 @@ class ChatTest(unittest.TestCase):
                 with self.assertRaises(HTTPError) as failure:
                     urlopen(f'http://127.0.0.1:{port}/api/agents', timeout=1)
                 self.assertEqual(failure.exception.code, 401)
+                with self.assertRaises(HTTPError) as failure:  # a browser asks for it without the token; no assets folder here
+                    urlopen(f'http://127.0.0.1:{port}/manifest.json', timeout=1)
+                self.assertEqual(failure.exception.code, 404)
             finally:
                 process.terminate()
                 process.communicate(timeout=5)

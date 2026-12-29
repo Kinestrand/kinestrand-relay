@@ -118,6 +118,17 @@ def telegram_settings():
     return (token, chat) if token and chat else None
 
 
+# In assets/. A browser asks for these without a token: the tab icons, and what it needs to install Relay as an app.
+PUBLIC_FILES = {
+    '/favicon.svg': ('kinestrand-relay-icon.svg', 'image/svg+xml; charset=utf-8'),
+    '/favicon.png': ('kinestrand-relay-icon.png', 'image/png'),
+    '/favicon.ico': ('kinestrand-relay.ico', 'image/x-icon'),
+    '/manifest.json': ('manifest.json', 'application/manifest+json'),
+    '/icons/icon-192.png': ('icons/icon-192.png', 'image/png'),
+    '/icons/icon-512.png': ('icons/icon-512.png', 'image/png'),
+    '/icons/maskable-512.png': ('icons/maskable-512.png', 'image/png'),
+}
+
 TELEGRAM_AGENT = 'Telegram'
 _pairing = {}  # {'code': ...} while waiting for the owner to message their new bot
 
@@ -1511,7 +1522,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlparse(self.path)
         q = parse_qs(url.query)
-        if url.path not in ('/', '/favicon.svg', '/favicon.png', '/favicon.ico') and not self.authorized(q if url.path in ('/events',) or url.path.startswith('/uploads/') else None):
+        if url.path != '/' and url.path not in PUBLIC_FILES and not self.authorized(q if url.path in ('/events',) or url.path.startswith('/uploads/') else None):
             return self.reply({'error': 'Unauthorized'}, 401, close=True)
         room = q.get('room', ['general'])[0]
         agent = q.get('agent', [OWNER_LABEL])[0]
@@ -1545,12 +1556,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 self.end_headers()
                 self.wfile.write(body)
-            elif url.path in ('/favicon.svg', '/favicon.png', '/favicon.ico'):
-                icon_file, icon_type = {
-                    '/favicon.svg': ('kinestrand-relay-icon.svg', 'image/svg+xml; charset=utf-8'),
-                    '/favicon.png': ('kinestrand-relay-icon.png', 'image/png'),
-                    '/favicon.ico': ('kinestrand-relay.ico', 'image/x-icon'),
-                }[url.path]
+            elif url.path in PUBLIC_FILES:
+                icon_file, icon_type = PUBLIC_FILES[url.path]
                 icon_path = ROOT / 'assets' / icon_file
                 if not icon_path.is_file():
                     return self.reply({'error': 'Not found'}, 404)
