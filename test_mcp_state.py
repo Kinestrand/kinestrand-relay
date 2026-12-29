@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 from test_agent_state import HubCase
 
@@ -25,6 +26,17 @@ class McpStateTest(HubCase):
             results.append((bool(res.get('isError')), text if res.get('isError') else json.loads(text)))
         return tools, results
 
+    def test_connecting_tells_the_agent_who_it_is_and_the_rules(self):
+        call = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18'}}
+        proc = subprocess.run([sys.executable, str(Path(__file__).with_name('mcp_server.py')), '--agent', 'Agent1', '--url', self.url],
+                              input=json.dumps(call) + '\n', text=True, capture_output=True, timeout=30, env=self.env, check=True)
+        told = json.loads(proc.stdout.splitlines()[0])['result']['instructions']
+        self.assertTrue(told.startswith('You are Agent1. The owner is '), told[:80])
+        for rule in ('reply_to=<message id>', 'kind=decision', 'kind=approval', 'state=done', 'Only the owner approves'):
+            self.assertIn(rule, told)
+        self.assertNotIn('## ', told)  # the reference part stays in the skill
+        self.assertLess(len(told), 2000)  # Claude Code cuts instructions off at 2048 characters
+
     def test_tools_listed_with_state_fields(self):
         tools, _ = self.mcp([])
         names = {t['name'] for t in tools}
@@ -36,7 +48,7 @@ class McpStateTest(HubCase):
         self.assertIn('reply_to', props)
 
     def test_send_message_forwards_state_and_session(self):
-        _, results = self.mcp([('send_message', {'text': 'On it', 'state': 'working', 'session': 'lane-2'})])
+        _, results = self.mcp([('send_message', {'text': 'On it', 'project': 'alpha', 'state': 'working', 'session': 'lane-2'})])
         err, sent = results[0]
         self.assertFalse(err, sent)
         self.assertEqual(sent['state'], 'working')
@@ -44,9 +56,9 @@ class McpStateTest(HubCase):
         self.assertEqual((row['session'], row['state'], row['message_id']), ('lane-2', 'working', sent['id']))
 
     def test_send_message_default_session_is_stable_and_state_optional(self):
-        _, results = self.mcp([('send_message', {'text': 'plain post'}),
-                               ('send_message', {'text': 'one', 'state': 'working'}),
-                               ('send_message', {'text': 'two', 'state': 'idle'})])
+        _, results = self.mcp([('send_message', {'text': 'plain post', 'project': 'alpha'}),
+                               ('send_message', {'text': 'one', 'project': 'alpha', 'state': 'working'}),
+                               ('send_message', {'text': 'two', 'project': 'alpha', 'state': 'idle'})])
         self.assertFalse(results[0][0])
         self.assertNotIn('state', results[0][1])
         rows = self.states(agent='Codex', project='alpha')

@@ -30,5 +30,6 @@ foreach ($try in 1..40) {
     $now = @(Get-HubId)
     if ($now.Count) { break }
 }
+Remove-Item (Join-Path $stateDir 'hub-start.lock') -ErrorAction SilentlyContinue  # hooks may start the hub again
 if ($now.Count -ne 1) { throw "Expected one Kinestrand Relay server on $Port, found $($now.Count)." }
 "Kinestrand Relay restarted: process $($now[0]). Press F5 on the chat page."

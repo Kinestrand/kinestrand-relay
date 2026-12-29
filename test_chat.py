@@ -17,9 +17,11 @@ import time
 import unittest
 from pathlib import Path
 from urllib.request import urlopen, Request
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 os.environ['KINESTRAND_RELAY_OWNER'] = 'Owner'  # fixed so the tests do not depend on local config
+for name in ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_PROJECT_DIR'):
+    os.environ.pop(name, None)  # a test bridge must not pass for the window that runs the tests
 
 
 class ChatTest(unittest.TestCase):
@@ -175,8 +177,9 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(self.call('/api/messages?room=other')['messages'], [])
 
     def test_work_rows_threads_and_questions_for_the_viewer(self):
-        def post(agent, text, recipient='*'):
-            return self.call('/api/messages', {'agent': agent, 'room': 'work', 'text': text, 'recipient': recipient})
+        def post(agent, text, recipient='*', kind=None):
+            return self.call('/api/messages', {'agent': agent, 'room': 'work', 'text': text, 'recipient': recipient,
+                                               **({'kind': kind} if kind else {})})
 
         def work():
             return self.call('/api/work?room=work&agent=Owner')
@@ -206,8 +209,8 @@ class ChatTest(unittest.TestCase):
                 self.call('/api/work', bad)
             self.assertEqual(failure.exception.code, 400)
 
-        one = post('Codex', 'Owner, ship it today?')
-        two = post('Codex', 'Which color should it be?', 'Owner')
+        one = post('Codex', 'Owner, ship it today?', kind='approval')
+        two = post('Codex', 'Which color should it be?', 'Owner', 'decision')
         three = post('PeerA', 'Needs Owner: pick a name.')
         post('PeerA', 'Owner, here is the link https://example.com/a?b=1')  # Not a question.
         post('PeerB', 'Anyone seen this?')  # Not to the viewer.
@@ -312,6 +315,123 @@ class ChatTest(unittest.TestCase):
             self.assertEqual([(a, t) for a, t, _ in rows], [('Owner', 'hello everyone'), ('Owner', '@Codex status?')])
             self.assertEqual(rows[0][2], '*')
             self.assertEqual(rows[1][2].lower(), 'codex')
+
+    def test_telegram_answers_land_in_the_project_of_the_alert_they_answer(self):
+        import server
+        from unittest.mock import patch
+
+        def phone(text, alert=''):
+            quoted = {'reply_to_message': {'from': {'is_bot': True}, 'text': alert}} if alert else {}
+            return {'message': {'chat': {'id': 42}, 'from': {'is_bot': False}, 'text': text, **quoted}}
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(server, 'ROOT', Path(directory)), \
+                patch.object(server, 'registry_path', return_value=self.reg_file), \
+                patch.object(server, 'telegram_settings', return_value=('token', '42')), \
+                patch.object(server, 'telegram_api') as api, \
+                patch.dict(server._telegram, project='', alert=''):
+            server.init_db()
+
+            def ask(agent, project, text, room='general'):
+                with server.connect() as db:
+                    ident = db.execute("INSERT INTO messages(room, agent, text, created, recipient, project, kind) "
+                                       "VALUES(?,?,?,?,'Owner',?,'decision')", (room, agent, text, time.time(), project)).lastrowid
+                api.reset_mock()
+                server.notify_owner(ident, agent, 'Owner', text, project)
+                server.telegram_send_alert()
+                self.assertEqual(server._telegram['alert'], f'#{ident} sent')
+                sent = api.call_args.kwargs
+                self.assertEqual(json.loads(sent['reply_markup']), {'force_reply': True})
+                return ident, sent['text']
+
+            def say(text, alert=''):
+                note = server.telegram_inbound(phone(text, alert), '42')
+                with server.connect() as db:
+                    row = db.execute('SELECT room, agent, text, recipient, project FROM messages ORDER BY id DESC LIMIT 1').fetchone()
+                self.assertEqual(row['agent'], 'Owner')
+                return note, row['project'], row['recipient'], row['text'], row['room']
+
+            def waiting():
+                with server.connect() as db:
+                    return {r['id'] for r in server.viewer_need_rows(db, 'general', 'Owner')}
+
+            with server.connect() as db:
+                db.execute("INSERT INTO projects(slug, name) VALUES('alpha','Alpha App'),('beta','Beta App'),('on-page','On Page')")
+                db.execute("INSERT OR REPLACE INTO room_state(room, project) VALUES('general','on-page')")  # what the web page has open
+                db.execute("INSERT INTO agents(name, seen) VALUES('Codex', 0),('Qwen', 0)")
+            # Before any alert, a message is a new topic: the page's project, and the phone is told which one.
+            note, project, to, _, _ = say('@all good morning')
+            self.assertEqual((project, to), ('on-page', '*'))
+            self.assertIn('On Page', note)
+
+            old, old_alert = ask('Codex', 'alpha', 'Ship alpha?')
+            other, _ = ask('Codex', 'on-page', 'Delete the old folder?')
+            new, new_alert = ask('Qwen', 'beta', 'Ship beta?')
+            self.assertEqual(waiting(), {old, other, new})
+            # An answer to the older alert goes to who asked, in that project, and closes only that question.
+            self.assertEqual(say('yes', old_alert), (True, 'alpha', 'Codex', f'Re #{old}: yes', 'general'))
+            self.assertEqual(waiting(), {other, new})
+            # Naming someone else adds them; the agent who asked still gets the answer. @all reaches everyone.
+            self.assertEqual(say('ask @Codex first', new_alert)[1:3], ('beta', 'Qwen,Codex'))
+            self.assertEqual(say('@all stop', new_alert)[1:3], ('beta', '*'))
+            # A follow-up typed without Reply stays in that conversation's project, and the phone is told so.
+            note, project, to, text, _ = say('and tell me when it is live')
+            self.assertEqual((project, to, text), ('beta', '*', 'and tell me when it is live'))
+            self.assertIn('Beta App', note)
+            # A typed message number beats the conversation. Alerts from before this change carry only the project.
+            self.assertEqual(say(f'#{old} go ahead')[1], 'alpha')
+            self.assertEqual(say('ok', 'Kinestrand Relay: Qwen -> you (beta)\nShip it?')[1], 'beta')
+            # A question from another room is answered in that room.
+            side, elsewhere = ask('Codex', 'alpha', 'Rename it?', room='side')
+            self.assertEqual(say('no', elsewhere)[1:], ('alpha', 'Codex', f'Re #{side}: no', 'side'))
+            # An alert whose message is gone still never loses the owner's words.
+            self.assertEqual(say('hello', 'Kinestrand Relay #99999: Codex -> you (gone)\nHi')[1], 'on-page')
+            # Telegram refusing an alert is visible in the status instead of silent.
+            api.side_effect = HTTPError('u', 400, 'Bad Request', None, None)
+            server.notify_owner(7, 'Codex', 'Owner', 'hi', 'alpha')
+            server.telegram_send_alert()
+            self.assertEqual(server.telegram_status()['alert'], '#7 not sent: HTTPError 400')
+
+    def test_telegram_sends_every_alert_even_when_several_arrive_together(self):
+        import io
+        import queue
+        import server
+        from unittest.mock import patch
+        with patch.object(server, 'telegram_settings', return_value=('token', '42')) as settings, \
+                patch.object(server, 'telegram_api') as api, patch.object(server, '_alerts', queue.Queue()), \
+                patch.object(server.time, 'sleep') as sleep, patch.dict(server._telegram, project='', alert=''):
+            def sent():
+                numbers = [int(server.ALERT_RE.match(c.kwargs['text'])[1]) for c in api.call_args_list]
+                api.reset_mock()
+                return numbers
+
+            for ident in (1, 2, 3):
+                server.notify_owner(ident, 'Codex', 'Owner', 'Ship it?', 'alpha', 'decision')
+            # Whatever the page lists under "Needs you" alerts the phone too, even when the post names nobody.
+            server.notify_owner(4, 'Qwen', '*', 'Pick a name', 'beta', 'approval')
+            server.notify_owner(5, 'Qwen', '*', 'Needs Owner: a logo', 'beta')
+            server.notify_owner(6, 'Qwen', '*', 'hello @owner', 'beta', 'fyi')
+            # Not for the phone: a question between agents, a plain update, the owner's own post.
+            server.notify_owner(7, 'Qwen', 'Codex', 'Which port?', 'beta', 'decision')
+            server.notify_owner(8, 'Qwen', '*', 'Tests pass', 'beta', 'fyi')
+            server.notify_owner(9, 'Owner', '*', '@owner note', 'beta')
+            self.assertEqual(server._alerts.qsize(), 6)
+            # Busy (Telegram names the wait), unreachable twice, then fine: the same alert is kept until it goes, in order.
+            busy = HTTPError('u', 429, 'Too Many Requests', None, io.BytesIO(b'{"parameters":{"retry_after":7}}'))
+            api.side_effect = [None, busy, URLError('down'), URLError('down'), None, None]
+            for _ in range(3):
+                server.telegram_send_alert()
+            self.assertEqual(sent(), [1, 2, 2, 2, 2, 3])
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [7, 4, 8])
+            # A refusal can never succeed, so it is reported and the next alert still goes.
+            api.side_effect = [HTTPError('u', 400, 'Bad Request', None, None), None]
+            server.telegram_send_alert()
+            self.assertEqual(server._telegram['alert'], '#4 not sent: HTTPError 400')
+            server.telegram_send_alert()
+            self.assertEqual((sent(), server._telegram['alert']), ([4, 5], '#5 sent'))
+            # Disconnected while one waits: it ends instead of trying forever.
+            settings.return_value = None
+            server.telegram_send_alert()
+            self.assertEqual((sent(), server._alerts.qsize()), ([], 0))
 
     def test_telegram_pairing_links_the_chat_that_sends_the_code(self):
         import server
@@ -551,7 +671,7 @@ class ChatTest(unittest.TestCase):
             self.assertIn('png', res['content'][0]['text'].lower())
 
             send({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {
-                'name': 'send_message', 'arguments': {'room': 'mcpsec', 'text': 'café 🚀 unicode'}}})
+                'name': 'send_message', 'arguments': {'room': 'mcpsec', 'project': 'shared', 'text': 'café 🚀 unicode'}}})
             res2 = recv()['result']
             self.assertFalse(res2.get('isError', False))
             self.assertEqual(json.loads(res2['content'][0]['text'])['text'], 'café 🚀 unicode')
@@ -646,21 +766,56 @@ class ChatTest(unittest.TestCase):
         finally:
             ChatTest.raw_posts = False
 
-    def test_routing_named_project_beats_cited_id_and_cited_id_is_the_fallback(self):
+    def test_routing_agent_cited_id_beats_named_project_and_is_the_fallback(self):
         self.call('/api/projects', {'slug': 'route-c', 'name': 'Route C'})
         self.call('/api/projects', {'slug': 'route-d', 'name': 'Route D'})
         ChatTest.raw_posts = True
         try:
             old = self.call('/api/messages', {'agent': 'Owner', 'room': 'routing2', 'text': 'Old', 'project': 'route-c'})
             named = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing2',
-                                                'text': f'New topic, unlike #{old["id"]}', 'project': 'route-d'})
-            self.assertEqual(named['project'], 'route-d')
+                                                'text': f'Re #{old["id"]}: done', 'project': 'route-d'})
+            self.assertEqual(named['project'], 'route-c')
+            fresh = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing2',
+                                                'text': 'New topic', 'project': 'route-d'})
+            self.assertEqual(fresh['project'], 'route-d')
+            missing = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing2',
+                                                  'text': 'Re #99999999: nothing', 'project': 'route-d'})
+            self.assertEqual(missing['project'], 'route-d')
+            owner = self.call('/api/messages', {'agent': 'Owner', 'room': 'routing2',
+                                                'text': f'Re #{old["id"]}: thanks', 'project': 'route-d'})
+            self.assertEqual(owner['project'], 'route-d')
             cited = self.call('/api/messages', {'agent': 'Codex', 'room': 'routing2', 'text': f'Re #{old["id"]}: done'})
             self.assertEqual(cited['project'], 'route-c')
             work_tag = self.post_error({'agent': 'Codex', 'room': 'routing2', 'text': f'W-{old["id"]} done'})
             self.assertIn('Project required', work_tag)
         finally:
             ChatTest.raw_posts = False
+
+    def test_routing_bridge_project_is_only_the_last_resort(self):
+        self.call('/api/projects', {'slug': 'route-f', 'name': 'Route F'})
+        self.call('/api/projects', {'slug': 'route-g', 'name': 'Route G'})
+        proc = subprocess.Popen(
+            [sys.executable, str(self.root / 'mcp_server.py'), '--agent', 'Bound', '--project', 'route-g', '--url', self.url],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            def rpc(method, params={}):
+                proc.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}) + '\n')
+                proc.stdin.flush()
+                return json.loads(proc.stdout.readline())['result']
+            rpc('initialize', {'protocolVersion': '2025-06-18'})
+            asked = self.call('/api/messages', {'agent': 'Owner', 'room': 'routing5', 'text': 'Question', 'project': 'route-f'})
+            cited = rpc('tools/call', {'name': 'send_message', 'arguments': {
+                'room': 'routing5', 'text': f'Re #{asked["id"]}: answer'}})
+            self.assertNotIn('isError', cited)
+            self.assertEqual(json.loads(cited['content'][0]['text'])['project'], 'route-f')
+            bare = rpc('tools/call', {'name': 'send_message', 'arguments': {'room': 'routing5', 'text': 'No home'}})
+            self.assertEqual(json.loads(bare['content'][0]['text'])['project'], 'route-g')
+            named = rpc('tools/call', {'name': 'send_message', 'arguments': {
+                'room': 'routing5', 'text': 'New topic', 'project': 'route-g'}})
+            self.assertEqual(json.loads(named['content'][0]['text'])['project'], 'route-g')
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=5)
 
     def test_routing_owner_falls_back_to_open_project_and_agents_are_refused(self):
         self.call('/api/projects', {'slug': 'route-e', 'name': 'Route E'})
@@ -948,7 +1103,9 @@ class ChatTest(unittest.TestCase):
 
             for p in processes:
                 self.assertIn('protocolVersion', rpc(p, 'initialize', {'protocolVersion': '2025-06-18'}))
-                self.assertEqual(len(rpc(p, 'tools/list')['tools']), 11)  # 9 + set_state, get_agent_state (2026-12-20)
+                tools = rpc(p, 'tools/list')['tools']
+                self.assertEqual(len(tools), 12)
+                self.assertIn('report_loaded_skills', {tool['name'] for tool in tools})
 
             listener = 'mcp-between-waits'
             self.call('/api/room/project', {'room': listener, 'project': 'demo-suite'})
@@ -975,8 +1132,12 @@ class ChatTest(unittest.TestCase):
             )
             self.assertNotIn('isError', set_res)
 
-            # set_project declared Codex's own project, so a post with no project lands there, not in the room's.
-            homed = rpc(processes[0], 'tools/call', {'name': 'send_message', 'arguments': {'room': 'mcp', 'text': 'Own project'}})
+            # set_project declares Codex's own project for reading, but a post must still name its project or reply_to.
+            undeclared = rpc(processes[0], 'tools/call', {'name': 'send_message', 'arguments': {'room': 'mcp', 'text': 'Own project'}})
+            self.assertTrue(undeclared.get('isError'))
+            self.assertIn('Project required', undeclared['content'][0]['text'])
+            homed = rpc(processes[0], 'tools/call', {'name': 'send_message', 'arguments': {
+                'room': 'mcp', 'project': 'kinestrand-relay', 'text': 'Own project'}})
             self.assertNotIn('isError', homed)
             self.assertEqual(json.loads(homed['content'][0]['text'])['project'], 'kinestrand-relay')
             # An agent with no project anywhere is still refused.
@@ -1389,12 +1550,17 @@ class ChatTest(unittest.TestCase):
     def _reasons(self, room, viewer='Owner'):
         return {row['id']: row['reason'] for row in self.call(f'/api/work?room={room}&agent={viewer}')['needs']}
 
-    def test_status_denies_a_request(self):
-        room = 'status-denial'
+    def test_only_a_marked_request_is_listed_and_wording_is_never_guessed(self):
+        room = 'one-rule'
         self._post(room, 'Nothing from GrokBot needs your input right now.', 'Owner')
-        self._post(room, "We aren't waiting on you. We don't need your approval.", 'Owner')
-        real = self._post(room, 'Nothing needs your input here. Please confirm the other change.', 'Owner')
-        self.assertEqual(list(self._reasons(room)), [real['id']])
+        asked = self._post(room, 'Owner, should I merge this, or leave it open?', 'Owner')
+        self._post(room, 'Please confirm the other change. I need your approval.', 'Owner')
+        self._post(room, 'Codex, please pick one.', 'Codex2', 'decision')  # Another agent's decision.
+        self.assertEqual(self._reasons(room), {})
+        self.assertIn('kind', asked['hint'])
+        marked = self._post(room, 'Merge this?', 'Owner', 'approval')
+        self.assertNotIn('hint', marked)
+        self.assertEqual(self._reasons(room), {marked['id']: 'Approval'})
 
     def test_reply_clears_only_the_displayed_question(self):
         room = 'question-age'
@@ -1442,32 +1608,24 @@ class ChatTest(unittest.TestCase):
         self._post(room, 'Owner, board is green.\n> should we restart?')
         self.assertEqual(self._reasons(room), {})
 
-    def test_issue_style_question_to_the_viewer_is_flagged(self):
-        room = 'issue-3254'
-        owner_q = self._post(room, '#3254\nOwner, should I merge this, or leave it open?')
-        needs = self._post(room, 'Needs Owner: pick a name.')
-        request = self._post(room, 'Owner, can you confirm the title')
-        paul_q = self._post(room, '#3254\nPaul, should I merge this, or leave it open?')
-        found = self._reasons(room)
-        self.assertEqual(found[owner_q['id']], 'Question for you')
-        self.assertEqual(found[needs['id']], 'Needs you')
-        self.assertEqual(found[request['id']], 'Request for you')
-        self.assertNotIn(paul_q['id'], found)
-        paul = self._reasons(room, 'Paul')
-        self.assertEqual(paul[paul_q['id']], 'Question for you')
-        self.assertNotIn(owner_q['id'], paul)
+    def test_needs_line_names_the_viewer(self):
+        room = 'needs-line'
+        needs = self._post(room, 'Status first.\nNeeds Owner: pick a name.')
+        paul = self._post(room, 'Needs Paul: pick a name.')
+        self.assertEqual(self._reasons(room), {needs['id']: 'Needs you'})
+        self.assertEqual(self._reasons(room, 'Paul'), {paul['id']: 'Needs you'})
 
     def test_reply_clears_the_question_and_keeps_every_message(self):
         room = 'asked-age'
-        question = self._post(room, 'Owner, which folder should this use?', 'Owner')
+        question = self._post(room, 'Owner, which folder should this use?', 'Owner', 'decision')
         status = self._post(room, 'Posted the files. Nothing to decide.', 'Owner', kind='fyi')
-        self.assertEqual(self._reasons(room), {question['id']: 'Question for you'})
+        self.assertEqual(self._reasons(room), {question['id']: 'Decision'})
         self.assertNotIn(status['id'], self._reasons(room))
         self._post(room, 'See #3526 for the screenshots', '*', agent='Owner')
-        self.assertEqual(self._reasons(room), {question['id']: 'Question for you'})
+        self.assertEqual(self._reasons(room), {question['id']: 'Decision'})
         self._post(room, f"Re #{question['id']}: use that folder", 'Codex', agent='Owner')
         self.assertEqual(self._reasons(room), {})
-        again = self._post(room, 'Owner, one more choice?', 'Owner')
+        again = self._post(room, 'Owner, one more choice?', 'Owner', 'decision')
         self._post(room, 'Go ahead.', 'Codex', agent='Owner')
         self.assertEqual(self._reasons(room), {})
         rows = self.call(f'/api/messages?room={room}&agent=Owner')['messages']
@@ -1512,7 +1670,7 @@ class ChatTest(unittest.TestCase):
             self.assertIn('fyi', send['description'])
             self.assertIn('decision', send['description'])
             sent = rpc('tools/call', {'name': 'send_message', 'arguments': {
-                'room': 'mcp-kind', 'text': 'Ack: claimed the task', 'kind': 'fyi'}})
+                'room': 'mcp-kind', 'project': 'shared', 'text': 'Ack: claimed the task', 'kind': 'fyi'}})
             self.assertNotIn('error', sent)
             body = json.loads(sent['result']['content'][0]['text'])
             self.assertEqual(body['kind'], 'fyi')
@@ -1647,8 +1805,8 @@ class ChatTest(unittest.TestCase):
             self.assertIn('project', tools['read_messages']['inputSchema']['properties'])
             self.assertIn('project', tools['wait_for_messages']['inputSchema']['properties'])
 
-            default_sent = json.loads(call_tool('send_message', {
-                'room': room, 'text': 'Default alpha'})['content'][0]['text'])
+            # A send that names nothing lands in the project this window is bound to, not the owner's open one.
+            default_sent = json.loads(call_tool('send_message', {'room': room, 'text': 'Default alpha'})['content'][0]['text'])
             self.assertEqual(default_sent['project'], 'mcp-alpha')
 
             override_sent = json.loads(call_tool('send_message', {
@@ -1712,6 +1870,7 @@ class NeedsMigrationTest(unittest.TestCase):
                         (2, 'migrate', 'Codex', '@Owner Codex, can you rerun the failing check?', now, 'Owner', '', '[]'),
                         (3, 'migrate', 'Codex', '#3254\nOwner, should I merge this, or leave it open?', now, '*', '', '[]'),
                         (4, 'migrate', 'PeerA', 'Needs Owner: pick a name.', now, '*', '', '[]'),
+                        (5, 'migrate', 'PeerA', 'Needs Owner: long past.', now - 90 * 3600, '*', '', '[]'),
                     ],
                 )
             with socket.socket() as sock:
@@ -1740,17 +1899,17 @@ class NeedsMigrationTest(unittest.TestCase):
                     return json.load(response)
 
             needs = {row['id']: row['reason'] for row in call('/api/work?room=migrate&agent=Owner')['needs']}
-            self.assertEqual(needs, {3: 'Question for you', 4: 'Needs you'})
+            self.assertEqual(needs, {4: 'Needs you'})
             rows = call('/api/messages?room=migrate&agent=Owner')['messages']
-            self.assertEqual([row['id'] for row in rows], [1, 2, 3, 4])
+            self.assertEqual([row['id'] for row in rows], [1, 2, 3, 4, 5])
             self.assertTrue(all(row['text'] for row in rows))
             with sqlite3.connect(db_path) as db:
                 columns = {info[1] for info in db.execute('PRAGMA table_info(messages)')}
                 done = {row[0] for row in db.execute('SELECT message_id FROM needs_done')}
                 stored = db.execute('SELECT id, text FROM messages ORDER BY id').fetchall()
             self.assertIn('kind', columns)
-            self.assertEqual(done, {1, 2})
-            self.assertEqual([row[0] for row in stored], [1, 2, 3, 4])
+            self.assertEqual(done, {5})
+            self.assertEqual([row[0] for row in stored], [1, 2, 3, 4, 5])
         finally:
             if server is not None and server.poll() is None:
                 server.terminate()

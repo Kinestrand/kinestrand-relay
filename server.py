@@ -9,6 +9,7 @@ import hmac
 import importlib.util
 import json
 import os
+import queue
 import re
 import secrets
 import socket
@@ -139,7 +140,8 @@ def telegram_status():
     ensure_pairing()
     cfg = load_config()
     return {'connected': telegram_settings() is not None, 'bot': cfg.get('telegram_bot_name', ''),
-            'pairing_code': _pairing.get('code', ''), 'waiting': bool(_pairing and cfg.get('telegram_bot_token'))}
+            'pairing_code': _pairing.get('code', ''), 'waiting': bool(_pairing and cfg.get('telegram_bot_token')),
+            'alert': _telegram['alert']}
 
 
 def telegram_connect(token):
@@ -172,53 +174,90 @@ def telegram_pair(update, token):
         save_config(telegram_chat_id=chat)
         _pairing.clear()
         telegram_api(token, 'sendMessage', chat_id=chat, text='Connected to Kinestrand Relay. Alerts will arrive here; '
-                     'reply to talk to your agents. Start a message with @AgentName to reach one agent.')
+                     'use Reply on one to answer it. Start a message with @AgentName to reach one agent.')
 
 
-_telegram_last = [0.0]
+# Which project the phone conversation is in, and how the last alert went.
+# ponytail: memory only, so after a restart a message that answers nothing goes to the page's project until the next alert.
+_telegram = {'project': '', 'alert': ''}
+# ponytail: memory only, so a restart while Telegram is unreachable loses the alerts still waiting. The posts stay on the page.
+_alerts = queue.Queue()
+# First line of an alert. Telegram hands it back with a reply. Alerts sent before Dec 28 2026 have no message number.
+ALERT_RE = re.compile(r'Kinestrand Relay(?: #(\d+))?: .+ -> you \((.*)\)$', re.M)
 
 
-def notify_owner(sender, recipient, text, project):
-    """Send the owner a Telegram message when someone else addresses them. Silent if unconfigured or on any failure."""
-    settings = telegram_settings()
-    if not settings or sender.lower() in (OWNER_NAME, 'owner'):
+def notify_owner(ident, sender, recipient, text, project, kind=None):
+    """Queue a Telegram alert for every post that names the owner or is on their "Needs you" list. None is dropped."""
+    if not telegram_settings() or is_owner_name(sender):
         return
     names = {OWNER_NAME, 'owner'}
-    to_owner = bool(names & {n.strip().lower() for n in recipient.split(',')}) or any(
-        f'@{n}' in text.lower() for n in names)
-    now = time.time()
-    if not to_owner or now - _telegram_last[0] < 5:  # at most one alert per 5 seconds
-        return
-    _telegram_last[0] = now
-    body = f'Kinestrand Relay: {sender} -> you ({project})\n{text[:500]}'
+    if (names & {n.strip().lower() for n in recipient.split(',')} or any(f'@{n}' in text.lower() for n in names)
+            or needs_viewer({'agent': sender, 'recipient': recipient, 'text': text, 'kind': kind}, OWNER_LABEL)):
+        _alerts.put((ident, project, f'Kinestrand Relay #{ident}: {sender} -> you ({project})\n{text[:500]}'))
 
-    def send():
+
+def telegram_send_alert():
+    """Send the oldest waiting alert. A busy or unreachable Telegram only delays it; an outright refusal ends it.
+
+    Never raises: a failure shows in the status, as type and code only, since the URL holds the token.
+    """
+    ident, project, body = _alerts.get()
+    pause = 2
+    while settings := telegram_settings():  # disconnected meanwhile: there is no phone to send it to
         try:
-            data = urllib.parse.urlencode({'chat_id': settings[1], 'text': body}).encode()
-            urllib.request.urlopen(urllib.request.Request(
-                f'https://api.telegram.org/bot{settings[0]}/sendMessage', data=data), timeout=10).close()
-        except Exception:  # alerts must never break chat
-            pass
-    threading.Thread(target=send, daemon=True).start()
+            # force_reply opens the phone's answer box as a reply to this alert, so the answer says what it answers.
+            telegram_api(settings[0], 'sendMessage', chat_id=settings[1], text=body, reply_markup='{"force_reply":true}')
+            _telegram.update(project=project, alert=f'#{ident} sent')
+            return
+        except Exception as e:
+            code = getattr(e, 'code', 0)
+            refused = 400 <= code < 500 and code != 429
+            _telegram['alert'] = f'#{ident} {"not sent" if refused else "waiting"}: {type(e).__name__} {code or ""}'.strip()
+            if refused:
+                return
+            wait, pause = pause, min(pause * 2, 60)
+            if code == 429:
+                with contextlib.suppress(Exception):  # Telegram says how many seconds to wait
+                    wait = max(1, int(json.load(e)['parameters']['retry_after']))
+            time.sleep(wait)
+
+
+def telegram_alert_loop():
+    while True:
+        telegram_send_alert()
 
 
 def telegram_inbound(update, chat_id):
-    """Post one Telegram update as the owner. Only the configured chat is accepted; returns True if posted."""
+    """Post one Telegram update as the owner. Only the configured chat is accepted.
+
+    A reply to an alert is posted as the page's Reply does it: in that message's project, to the agent who asked, with
+    its number. Returns False if ignored, True for such a reply, else a line telling the phone where the message went.
+    """
     msg = update.get('message') or {}
     text = (msg.get('text') or '').strip()
     if str((msg.get('chat') or {}).get('id', '')) != chat_id or not text or (msg.get('from') or {}).get('is_bot'):
         return False
-    recipient = '*'
-    m = re.match(r'^@([A-Za-z0-9_.-]{1,80})\s', text)  # "@Agent hello" goes to that agent only
-    if m:
-        recipient = m.group(1)
+    alert = ALERT_RE.match((msg.get('reply_to_message') or {}).get('text') or '')
     with connect() as db:
-        recipient = resolve_recipient(db, recipient, text)
-        project = active_project_for_room(db, 'general')['slug']
+        asked = alert and db.execute('SELECT id, room, agent FROM messages WHERE id=?', (alert[1],)).fetchone()
+        room = asked['room'] if asked else 'general'
+        recipient = resolve_recipient(db, '*', text)
+        if asked and not EVERYONE_RE.search(text):  # the agent who asked always gets the answer
+            recipient = resolve_recipient(db, asked['agent'] + ('' if recipient == '*' else ',' + recipient), text)
+        try:  # same order as an agent's post: message answered, number typed, then the project this conversation is in
+            project = message_project(db, room, TELEGRAM_AGENT, text, '', asked['id'] if asked else None,
+                                      alert[2] if alert else _telegram['project'])
+        except ValueError:
+            project = active_project_for_room(db, room)['slug']
+        if asked:
+            text = f'Re #{asked["id"]}: {text}'
         db.execute('INSERT INTO messages(room, agent, text, created, recipient, project, attachments) VALUES(?, ?, ?, ?, ?, ?, ?)',
-                   ('general', OWNER_LABEL, text[:16000], time.time(), recipient, project, '[]'))
+                   (room, OWNER_LABEL, text[:16000], time.time(), recipient, project, '[]'))
+        name = active_project_for_room(db, room, project=project)['name']
+    _telegram['project'] = project
     bump_state()
-    return True
+    return True if asked else (f'Sent to {"everyone" if recipient == "*" else recipient} in {name}. '
+                               'To answer an alert, use Reply on it.')
 
 
 def telegram_poll_loop():
@@ -242,7 +281,9 @@ def telegram_poll_loop():
                 offset = max(offset, u['update_id'] + 1)
                 settings = telegram_settings()
                 if settings:
-                    telegram_inbound(u, settings[1])
+                    note = telegram_inbound(u, settings[1])
+                    if isinstance(note, str):
+                        telegram_api(token, 'sendMessage', chat_id=settings[1], text=note, disable_notification='true')
                 else:
                     telegram_pair(u, token)
         except Exception:  # network blips must never kill the poller
@@ -266,7 +307,6 @@ VISIBLE = """(recipient='*' OR lower(recipient)=lower(?)
     OR instr(',' || lower(recipient) || ',', ',' || lower(?) || ',') > 0 OR lower(agent)=lower(?))"""
 NEEDS_STATE = f'needs {OWNER_LABEL}'
 WORK_STATES = ('open', 'working', 'blocked', NEEDS_STATE, 'shipped')
-NEEDS_SECONDS = 72 * 3600
 # Lines an agent can put in an ordinary message to add or update a work row.
 WORK_NEW_RE = re.compile(r'^WORK:[ \t]*(\S[^\r\n]{0,199}?)[ \t]*\r?$', re.M)
 WORK_SET_RE = re.compile(r'^W-(\d{1,9})[ \t]+(state|eta)[ \t]*:[ \t]*([^\r\n]{0,80}?)[ \t]*\r?$', re.M | re.I)
@@ -394,8 +434,11 @@ def init_db():
                    'PRIMARY KEY(work_id, message_id))')
         if 'kind' not in cols:
             db.execute('ALTER TABLE messages ADD COLUMN kind TEXT')
-            # Rows already in the inbox were flagged by the old question-mark rule. Clear the ones the new rule rejects.
-            reevaluate_viewer_needs(db, OWNER_LABEL)
+        if db.execute('PRAGMA user_version').fetchone()[0] < 1:
+            # Requests used to drop off the list after 72 hours. They now stay until answered, so close the ones already gone.
+            db.execute('INSERT OR IGNORE INTO needs_done(message_id, created) SELECT id, ? FROM messages WHERE created<?',
+                       (time.time(), time.time() - 72 * 3600))
+            db.execute('PRAGMA user_version=1')
         # Self-reported agent states (working, blocked, idle, done), one row per agent, session and project.
         db.execute('CREATE TABLE IF NOT EXISTS agent_state('
                    'agent TEXT NOT NULL, session TEXT NOT NULL DEFAULT \'\', project TEXT NOT NULL DEFAULT \'\', '
@@ -584,7 +627,7 @@ def registry_path():
 def parse_registry_projects(path):
     entries = [
         ('shared', 'Shared / General', ''),
-        ('kinestrand-relay', 'Kinestrand Relay', ''),
+        ('kinestrand-relay', 'Kinestrand Relay', '' if cloud_mode() else str(ROOT)),
     ]
     if path is None or not path.is_file():
         return entries
@@ -781,6 +824,85 @@ def list_projects_data(db, room):
     return projects, active_project_for_room(db, room)
 
 
+# Open agent windows: (agent, session) -> [project, last report, chosen with set_project].
+# project is '' when the folder matches no project and None when an old client did not say.
+# Memory only: every window reports again within ten seconds of a hub restart.
+WINDOWS = {}
+WINDOWS_LOCK = threading.Lock()
+WINDOW_SECONDS = 35
+
+
+def main_checkout(path):
+    """The main folder of a linked git worktree, or None."""
+    for parent in (path, *path.parents):
+        marker = parent / '.git'
+        if marker.is_file():
+            found = re.match(r'gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/]', marker.read_text(encoding='utf-8', errors='replace'))
+            return Path(found[1]) if found else None
+        if marker.exists():
+            return None
+    return None
+
+
+def folder_project(db, folder):
+    """The project whose saved folder holds this one, or ''. A git worktree counts as its main folder."""
+    if cloud_mode() or not isinstance(folder, str) or not 0 < len(folder) <= 1000 or '\x00' in folder:
+        return ''
+    if folder[:2] in ('\\\\', '//') or not Path(folder).is_absolute():
+        return ''
+    saved = [(Path(f), r['slug']) for r in db.execute('SELECT slug, paths FROM projects')
+             for f in project_folders(r['paths'] or '')]
+    extra = load_config().get('folders')  # {"D:\\Copy": "slug"} for folders the project list does not name
+    if isinstance(extra, dict):
+        saved += [(Path(f), merged_slug(db, slug)) for f, slug in extra.items() if isinstance(slug, str)]
+
+    def holder(path):
+        return max(((len(f.parts), slug) for f, slug in saved if path.is_relative_to(f)), default=(0, ''))[1]
+
+    path = Path(folder)
+    found = holder(path)
+    with contextlib.suppress(OSError, ValueError):
+        found = found or holder(path.resolve())
+        main = None if found else main_checkout(path)
+        found = found or (holder(main) if main else '')
+    return found
+
+
+def report_window(db, agent, data):
+    """Record which project an open agent window works in. Returns (project, changed).
+
+    set_project wins until the window closes. Otherwise the window's folder decides.
+    """
+    known = 'folder' in data or 'project' in data
+    session, chosen = session_label(data.get('session')), data.get('project')
+    chosen = merged_slug(db, chosen.strip()) if isinstance(chosen, str) and 0 < len(chosen) <= 80 else ''
+    if chosen and not project_exists(db, chosen):
+        chosen = ''
+    key, now = (agent.lower(), session), time.time()
+    folder = '' if chosen else folder_project(db, data.get('folder'))
+    with WINDOWS_LOCK:
+        for old in [k for k, w in WINDOWS.items() if now - w[1] >= WINDOW_SECONDS]:
+            del WINDOWS[old]
+        before = WINDOWS.get(key)
+        kept = before[0] if before and before[2] else ''
+        project = (chosen or kept or folder) if known else None
+        WINDOWS[key] = [project, now, bool(chosen or kept)]
+    changed = before is None or before[0] != project
+    if changed and folder and session:
+        # This agent keeps one window per project, so a single saved project for its name would be wrong.
+        db.execute('DELETE FROM agent_project WHERE agent=?', (agent,))
+    return project or '', changed
+
+
+def window_projects(agent):
+    """Projects this agent has a window open in. Empty when none, or when an old client did not say."""
+    name, now = agent.lower(), time.time()
+    names = {name, *(k for k, other in ALIASES.items() if name in other)}
+    with WINDOWS_LOCK:
+        live = [w[0] for (who, _), w in WINDOWS.items() if who in names and now - w[1] < WINDOW_SECONDS]
+    return [] if None in live else sorted({p for p in live if p})
+
+
 def agent_project_slug(db, room, agent):
     """The project this agent declared for itself in this room, or '' when it never did."""
     if not agent:
@@ -789,15 +911,15 @@ def agent_project_slug(db, room, agent):
     return row['project'] if row else ''
 
 
-def active_project_for_room(db, room, agent=None):
-    """The room's active project, or the agent's own project when it declared one.
+def active_project_for_room(db, room, agent=None, project=''):
+    """The given project, else the agent's own project when it declared one, else the room's active project.
 
     The room value is shared by everyone and follows whatever the owner picked in the web UI.
     An agent that works in a different project declares its own, so it neither moves the room
     nor inherits it.
     """
     state = db.execute('SELECT project, updated_by, updated FROM room_state WHERE room=?', (room,)).fetchone()
-    own = agent_project_slug(db, room, agent)
+    own = project or agent_project_slug(db, room, agent)
     slug = own or (state['project'] if state and state['project'] else 'shared')
     project = db.execute('SELECT slug, name, paths FROM projects WHERE slug=? COLLATE NOCASE', (slug,)).fetchone()
     active = annotate_project(project) if project else {'slug': slug, 'name': slug, 'paths': '', 'folders': []}
@@ -809,7 +931,7 @@ def active_project_for_room(db, room, agent=None):
 def agents_data(db):
     rows = [dict(r) for r in db.execute('SELECT * FROM agents ORDER BY name')]
     now = time.time()
-    return [{**r, 'online': now - r['seen'] < 35} for r in rows]
+    return [{**r, 'online': now - r['seen'] < 35, 'projects': window_projects(r['name'])} for r in rows]
 
 
 def resolve_recipient(db, recipient, text):
@@ -822,7 +944,7 @@ def resolve_recipient(db, recipient, text):
     raw_recipient = (recipient or '*').strip()
     if raw_recipient != '*':
         parts = [p.strip().lstrip('@') for p in raw_recipient.split(',') if p.strip().lstrip('@')]
-        if any(p == '*' for p in parts):
+        if any(p.lower() in ('*', 'all', 'everyone') for p in parts):  # "all" is nobody's name: it would reach no one
             return '*'
         if not parts:
             raise ValueError('Recipient must be * or agent name(s)')
@@ -863,6 +985,7 @@ def resolve_recipient(db, recipient, text):
 EVERYONE_RE = re.compile(r'(?<![\w@.-])@(?:all|everyone)(?![\w-]|\.+[\w-])', re.IGNORECASE)
 # A message number cited in text, like "Re #1234". W-12 work tags and #channel words do not match.
 CITED_ID_RE = re.compile(r'(?<![\w#/&-])#(\d{1,9})(?![\w])')
+CITED_SECONDS = 7 * 86400
 PROJECT_REQUIRED = ('Project required: pass project=<slug> for a new topic, or reply_to=<message id> '
                     'so the reply lands in the project of the message it answers.')
 
@@ -873,13 +996,16 @@ def project_exists(db, slug):
                 or db.execute('SELECT 1 FROM messages WHERE lower(project)=lower(?) LIMIT 1', (slug,)).fetchone())
 
 
-def message_project(db, room, sender, text, explicit, reply_to):
+def message_project(db, room, sender, text, explicit, reply_to, window=''):
     """Pick the project a new message belongs to.
 
     1. reply_to names the message being answered: its project wins, even over an explicit project.
-    2. Otherwise the project the sender named.
-    3. Otherwise the first #id cited in the text, when that message is in this room.
-    4. Otherwise, only for the owner, the room's active project (the one open in the web page).
+    2. Otherwise, for an agent, the first #id cited in the text when that is a message from the last week.
+       A cited message wins over the project the agent named or defaulted to (Dec 27 decision).
+       Older numbers are issue and pull request numbers ("#38"), not messages being answered.
+    3. Otherwise the project the sender named. The owner keeps this ahead of any cited #id.
+    4. Otherwise, for an agent, the project its window is open in.
+    5. Otherwise, only for the owner, the room's active project (the one open in the web page).
     An agent post with none of these is refused, so it can never inherit someone else's project.
     """
     if reply_to not in (None, ''):
@@ -891,17 +1017,24 @@ def message_project(db, room, sender, text, explicit, reply_to):
         if row['project']:
             return merged_slug(db, row['project'])
     explicit = merged_slug(db, (explicit or '').strip())
-    if explicit:
-        if not project_exists(db, explicit):
-            raise ValueError(f'Unknown project: {explicit}. Use a registered project slug (GET /api/projects).')
+    if explicit and not project_exists(db, explicit):
+        raise ValueError(f'Unknown project: {explicit}. Use a registered project slug (GET /api/projects).')
+    owner = sender.lower() == OWNER_NAME
+    if explicit and owner:
         return explicit
     for match in CITED_ID_RE.finditer(text or ''):
-        row = db.execute('SELECT project FROM messages WHERE id=? AND room=?', (int(match.group(1)), room)).fetchone()
+        row = db.execute('SELECT project FROM messages WHERE id=? AND room=? AND created>?',
+                         (int(match.group(1)), room, time.time() - CITED_SECONDS)).fetchone()
         if row and row['project']:
             return merged_slug(db, row['project'])
         break  # only the first cited id counts
-    if sender.lower() == OWNER_NAME:
+    if explicit:
+        return explicit
+    if owner:
         return active_project_for_room(db, room)['slug']
+    window = merged_slug(db, window.strip()) if isinstance(window, str) else ''
+    if window and project_exists(db, window):
+        return window
     raise ValueError(PROJECT_REQUIRED)
 
 
@@ -935,8 +1068,10 @@ def message_page(room, after, agent, limit=None, tail=False, include_local_path=
         if tail:
             rows.reverse()
         page = {'messages': rows, 'cursor': rows[-1]['id'] if rows else after,
-                'active_project': active_project_for_room(db, room, agent),
-                'agent_states': agent_states_data(db)}
+                # An agent is told its own project, never the one the owner happens to have open.
+                'active_project': active_project_for_room(db, room, agent, '' if is_owner_name(agent) else mine),
+                'agent_states': [s for s in agent_states_data(db) if not mine or is_owner_name(agent)
+                                 or s['project'].lower() in (mine.lower(), 'shared', '')]}
         if held:
             page['other_projects'] = held
         if limit is None:
@@ -1069,40 +1204,6 @@ def apply_work_lines(db, room, name, project, text, message_id):
 
 
 MESSAGE_KINDS = {'decision', 'approval', 'fyi'}
-_FENCE_RE = re.compile(r'```.*?```', re.S)
-_CODE_RE = re.compile(r'`[^`\n]*`')
-_QUOTE_LINE_RE = re.compile(r'^[ \t]*>[^\n]*', re.M)
-_QUOTED_RE = re.compile(r'"(?:[^"\\]|\\.)*"|“[^”]*”')
-_URL_RE = re.compile(r'https?://\S+')
-_NEGATED_RE = re.compile(
-    r'\bno\b(?:[^.?\n])*?\bwithout your (?:yes|approval|input|decision|call|ok)\b\??'
-    r'|\bwithout your (?:yes|approval|input|decision|call|ok)\b\??'
-    r'|\buntil you say\b'
-    r"|\b(?:nothing(?: from [\w.-]+)? needs|(?:do not|does not|don't|doesn't|won't|no longer) need)"
-    r"\s+your\s+(?:answer|decision|approval|input|yes|ok|call)\b"
-    r"|\b(?:no one is|nobody is|isn't|aren't|not) waiting (?:on|for) you\b"
-    r'|\bif you want\b',
-    re.I)
-_REQUEST_RE = re.compile(
-    r'\b(?:please\s+(?:reply|answer|decide|confirm|approve|advise|choose)'
-    r'|needs?\s+your\s+(?:answer|decision|approval|input|yes|ok|call)'
-    r'|your\s+(?:call|decision|approval|input|choice)'
-    r'|do\s+you\s+(?:want|confirm|approve)'
-    r'|should\s+(?:i|we)\b'
-    r'|(?:can|could)\s+you\b'
-    r'|waiting\s+(?:on|for)\s+you'
-    r'|reply\s+needed)\b',
-    re.I)
-_AGENT_LIKE_RE = re.compile(r'[A-Z](?:[a-z0-9_.-]*[a-z][A-Za-z0-9_.-]*)')
-_STOP_VOCATIVE = {
-    'yes', 'no', 'ok', 'okay', 'thanks', 'thank', 'please', 'also', 'and', 'but', 'so', 'wait',
-    'hey', 'hi', 'hello', 'oh', 'well', 'right', 'sure', 'now', 'then', 'here', 'there', 'this',
-    'that', 'note', 'status', 'update', 'done', 'shipped', 'fyi', 'heads', 'quick', 'just',
-    'maybe', 'sorry', 'great', 'good', 'nice', 'wow', 'ah', 'hmm', 'meanwhile', 'instead',
-    'otherwise', 'today', 'tomorrow', 'yesterday', 'morning', 'afternoon', 'evening', 'if',
-    'when', 'after', 'before', 'still', 'not', 'all', 'everyone', 'the', 'it', 'we', 'you',
-    'board', 'build', 'test', 'tests', 'ship', 'merge', 'deploy', 'restart',
-}
 
 
 def _col(msg, key):
@@ -1134,50 +1235,6 @@ def message_kind(value):
     return kind
 
 
-def _ask_text(text):
-    """Drop quotes, code, URLs, and negated approval lines before looking for a real ask."""
-    text = text.replace('\r\n', '\n').replace('\r', '\n')
-    text = _FENCE_RE.sub(' ', text)
-    text = _CODE_RE.sub(' ', text)
-    text = _QUOTE_LINE_RE.sub(' ', text)
-    text = _QUOTED_RE.sub(' ', text)
-    text = _URL_RE.sub(' ', text)
-    return _NEGATED_RE.sub(' ', text)
-
-
-def _mention_party(name, names):
-    low = name.lower().strip('.')
-    if low in names:
-        return 'viewer'
-    if low in {'all', 'everyone'}:
-        return None
-    return 'other'
-
-
-def _governing_party(segment, names):
-    """Who a question or request is spoken to: the viewer, another agent, or nobody named."""
-    marks = []
-    lead = re.match(r'\s*@([A-Za-z0-9_.-]{1,80})\b', segment)
-    if lead:
-        party = _mention_party(lead.group(1), names)
-        if party:
-            marks.append((lead.start(1), party))
-    for match in re.finditer(r'(?<![A-Za-z0-9_.@])@([A-Za-z0-9_.-]{1,80})\s*[,:]', segment):
-        party = _mention_party(match.group(1), names)
-        if party:
-            marks.append((match.start(1), party))
-    for match in re.finditer(r'(?<![A-Za-z0-9_.@])([A-Za-z][\w.-]{1,79})\s*[,:]', segment):
-        name = match.group(1)
-        low = name.lower()
-        if low in _STOP_VOCATIVE or not _AGENT_LIKE_RE.fullmatch(name):
-            continue
-        marks.append((match.start(1), 'viewer' if low in names else 'other'))
-    if not marks:
-        return None
-    marks.sort()
-    return marks[-1][1]
-
-
 def _addressed_to_viewer(text, recipient, names):
     targets = [part.strip().lower() for part in (recipient or '*').split(',') if part.strip()]
     if any(name in targets for name in names):
@@ -1198,99 +1255,40 @@ def _needs_line(text, names):
     return False
 
 
-def _question_for_viewer(text, names):
-    for match in re.finditer(r'[^?\n]*\?', text):
-        if _governing_party(match.group(0), names) != 'other':
-            return True
-    return False
-
-
-def _request_for_viewer(text, names):
-    for part in re.split(r'\n|(?<=[.!])\s+', text):
-        if _REQUEST_RE.search(part) and _governing_party(part, names) != 'other':
-            return True
-    return False
-
-
 def needs_viewer(msg, viewer):
-    """Short reason this post needs the viewer, or '' when it does not.
+    """Why this post is on the viewer's "Needs you" list, or '' when it is not.
 
-    decision and approval always need the viewer. fyi never does.
-    With no kind, the post must address the viewer and ask them something.
-    A Needs line counts. A question or request spoken to another agent does not.
-    "without your yes", "until you say", and "if you want" do not.
-    A question mark inside a quote, a code span, or a URL does not.
+    One rule: the sender asked. That is kind=decision, kind=approval, or a line starting "Needs <viewer>:".
+    Wording is never guessed at. A decision or approval sent only to other agents is theirs, not the viewer's.
     """
-    sender = str(_col(msg, 'agent') or '')
     names = viewer_aliases(viewer)
-    if sender.lower() in names:
-        return ''
     kind = str(_col(msg, 'kind') or '').strip().lower()
-    if kind == 'fyi':
+    if str(_col(msg, 'agent') or '').lower() in names or kind == 'fyi':
         return ''
-    if kind == 'decision':
-        return 'Decision'
-    if kind == 'approval':
-        return 'Approval'
-    text = str(_col(msg, 'text') or '')
+    text, recipient = str(_col(msg, 'text') or ''), str(_col(msg, 'recipient') or '*')
     if _needs_line(text, names):
         return 'Needs you'
-    if not _addressed_to_viewer(text, str(_col(msg, 'recipient') or '*'), names):
-        return ''
-    cleaned = _ask_text(text)
-    if _question_for_viewer(cleaned, names):
-        return 'Question for you'
-    if _request_for_viewer(cleaned, names):
-        return 'Request for you'
+    if kind in ('decision', 'approval') and (recipient == '*' or _addressed_to_viewer(text, recipient, names)):
+        return kind.capitalize()
     return ''
 
 
-def legacy_needs_viewer(text, recipient, viewer):
-    """Previous inbox rule. An upgrade uses it to find rows that should no longer be flagged."""
-    me = re.escape(viewer)
-    mention = re.search(rf'(?<![A-Za-z0-9_.-])@{me}(?![A-Za-z0-9_-])', text or '', re.I)
-    opening = re.search(rf'^(?:[\w.-]+:\s*)?@?{me}[,:]', text or '', re.I)
-    marker = re.search(rf'^Needs {me}:', text or '', re.I | re.M)
-    targets = [part.strip().lower() for part in (recipient or '*').split(',')]
-    asked = viewer.lower() in targets or bool(mention) or bool(opening)
-    body = re.sub(r'https?://\S+', '', text or '')
-    return bool(marker or (asked and '?' in body))
-
-
-def reevaluate_viewer_needs(db, viewer):
-    """Unflag recent rows the old rule listed and the new rule does not. Never deletes messages."""
-    horizon = time.time() - NEEDS_SECONDS
-    now = time.time()
-    rows = db.execute(
-        'SELECT id, agent, text, recipient, kind FROM messages WHERE created>?',
-        (horizon,),
-    )
-    for row in rows:
-        if (row['agent'] or '').lower() == viewer.lower():
-            continue
-        if legacy_needs_viewer(row['text'], row['recipient'], viewer) and not needs_viewer(row, viewer):
-            db.execute(
-                'INSERT OR IGNORE INTO needs_done(message_id, created) VALUES(?, ?)',
-                (row['id'], now),
-            )
-
-
 def viewer_need_rows(db, room, viewer):
-    """Posts that need this viewer, newest first, each with a short reason. Answered and dismissed posts are left out."""
+    """Posts that need this viewer, newest first, each with a short reason. A post stays until answered or dismissed."""
     done = {r['message_id'] for r in db.execute('SELECT message_id FROM needs_done')}
     pending = {}
     # A post whose agent reported state=blocked stays in the needs list while that block is current.
     blocked_ids = set()
     try:
-        for st in db.execute("SELECT state, message_id FROM agent_state WHERE message_id IS NOT NULL"):
-            if st['state'] == 'blocked':
-                blocked_ids.add(st['message_id'])
+        blocked_ids.update(r[0] for r in db.execute(
+            "SELECT message_id FROM agent_state WHERE state='blocked' AND read_at IS NULL AND message_id IS NOT NULL"))
     except sqlite3.OperationalError:
         pass
     rows = db.execute(
-        f'SELECT id,agent,text,created,recipient,project,kind FROM messages '
-        f'WHERE room=? AND created>? AND {VISIBLE} ORDER BY id',
-        (room, time.time() - NEEDS_SECONDS, viewer, viewer, viewer))
+        f'SELECT id,agent,text,created,recipient,project,kind FROM messages WHERE room=? AND {VISIBLE} '
+        f"AND (kind IN ('decision','approval') OR lower(agent)=lower(?) OR text LIKE '%needs %:%' "
+        f"OR id IN ({','.join(map(str, blocked_ids)) or 'NULL'})) ORDER BY id",
+        (room, viewer, viewer, viewer, viewer))
     for row in rows:
         text, sender = row['text'] or '', row['agent'] or ''
         to = [p.strip().lower() for p in (row['recipient'] or '*').split(',')]
@@ -1314,7 +1312,7 @@ def viewer_need_rows(db, room, viewer):
         reason = needs_viewer(row, viewer)
         if (not reason and row['id'] in blocked_ids and str(row['kind'] or '').lower() != 'fyi'
                 and _addressed_to_viewer(row['text'] or '', row['recipient'] or '*', viewer_aliases(viewer))):
-            reason = 'Blocked, needs you'
+            reason = 'Needs you'
         if reason:
             item = dict(row)
             item['reason'] = reason
@@ -1372,6 +1370,8 @@ def edit_work(data):
             raise ValueError('Message number required')
         with connect() as db:
             db.execute('INSERT OR REPLACE INTO needs_done(message_id,created) VALUES(?,?)', (data['dismiss'], now))
+            db.execute("UPDATE agent_state SET read_at=? WHERE message_id=? AND state='blocked' AND read_at IS NULL",
+                       (now, data['dismiss']))
         return {'dismissed': data['dismiss']}
     limits = {'title': 200, 'owner': 80, 'due': 16, 'eta': 16, 'state': max(20, len(NEEDS_STATE))}
     fields = {k: data[k] for k in limits if k in data}
@@ -1480,6 +1480,25 @@ class Handler(BaseHTTPRequestHandler):
                 return True
         return False
 
+    def local_skills(self):
+        host, port = split_host_header(self.headers.get('Host', ''))
+        return (not cloud_mode() and self.client_address[0] in ('127.0.0.1', '::1')
+                and host in ('localhost', '127.0.0.1', '[::1]')
+                and port == str(self.server.server_port)
+                and not any(k in self.headers for k in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host')))
+
+    def skill_request(self, data=None):
+        if not self.local_skills() or (data is not None and
+                self.headers.get('Origin') != 'http://' + self.headers.get('Host', '')):
+            return self.reply({'error': 'Open Relay directly on this computer'}, 403)
+        try:
+            import relay_skills
+            return self.reply(relay_skills.handle(data, load_config().get('skill_library')))
+        except ValueError as exc:
+            return self.reply({'error': str(exc)}, 409)
+        except (OSError, RuntimeError, ImportError):
+            return self.reply({'error': 'Check skill folders, permissions and links, then refresh.'}, 409)
+
     def wants_local_paths(self):
         return self.headers.get('X-Relay-Local-Paths') == '1'
 
@@ -1544,11 +1563,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('Cache-Control', 'no-cache')  # a cached old icon made the tab keep the previous logo
                 self.end_headers()
                 self.wfile.write(body)
+            elif url.path == '/api/skills':
+                return self.skill_request()
             elif url.path == '/api/config':
                 self.reply({
                     'name': 'Kinestrand Relay',
                     'owner': OWNER_LABEL,
                     'reveal': not cloud_mode(),
+                    'skills': self.local_skills(),
                 })
             elif url.path.startswith('/uploads/'):
                 ident = url.path.removeprefix('/uploads/')
@@ -1743,7 +1765,7 @@ class Handler(BaseHTTPRequestHandler):
             '/api/uploads', '/api/knowledge', '/api/work',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
             '/api/projects/merge', '/api/projects/rename', '/api/projects/reveal',
-            '/api/prefs', '/api/agent_state', '/api/agent_state/seen',
+            '/api/skills', '/api/prefs', '/api/agent_state', '/api/agent_state/seen',
         }
         if path not in valid_paths:
             return self.reply({'error': 'Not found'}, 404)
@@ -1762,6 +1784,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('JSON object required')
 
             include_local = self.wants_local_paths()
+            if path == '/api/skills':
+                return self.skill_request(data)
             if path == '/api/uploads':
                 return self.reply({'attachment': save_upload(data, include_local_path=include_local)}, 201)
 
@@ -1869,7 +1893,10 @@ class Handler(BaseHTTPRequestHandler):
                     row = db.execute('SELECT slug, name, paths FROM projects WHERE lower(slug)=lower(?)', (proj,)).fetchone()
                     if not row:
                         raise ValueError(f'Unknown project: {proj}')
-                    if agent_scope:
+                    if agent_scope and data.get('session'):
+                        # One window of an agent that has several. The others keep their own projects.
+                        report_window(db, who, {'session': data['session'], 'project': row['slug']})
+                    elif agent_scope:
                         # An agent moving between projects must not move the room or the owner's page.
                         db.execute(
                             """
@@ -1886,7 +1913,7 @@ class Handler(BaseHTTPRequestHandler):
                             """,
                             (room, row['slug'], who, now),
                         )
-                    active = active_project_for_room(db, room, who if agent_scope else None)
+                    active = active_project_for_room(db, room, who if agent_scope else None, row['slug'] if agent_scope else '')
                 bump_state()
                 return self.reply({'active': active})
 
@@ -1894,6 +1921,12 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
                 raise ValueError('Agent name required, up to 80 characters')
             name = name.strip()
+
+            if path == '/api/heartbeat' and 'loaded_skills' in data:
+                if not self.local_skills():
+                    return self.reply({'error': 'Local reports only'}, 403)
+                import relay_skills
+                relay_skills.report(name, session_label(data.get('session')), data['loaded_skills'])
 
             should_bump = False
             with connect() as db:
@@ -1913,7 +1946,7 @@ class Handler(BaseHTTPRequestHandler):
                         explicit_project = ''
                     if not isinstance(explicit_project, str) or len(explicit_project) > 80:
                         raise ValueError('Project must be a string up to 80 characters')
-                    project = message_project(db, room, name, text, explicit_project, data.get('reply_to'))
+                    project = message_project(db, room, name, text, explicit_project, data.get('reply_to'), data.get('window_project'))
                     kind = message_kind(data.get('kind'))
                     state = agent_state_value(data.get('state'))
                     session = session_label(data.get('session'))
@@ -1941,6 +1974,9 @@ class Handler(BaseHTTPRequestHandler):
                         result['work'] = [f'W-{n}' for n in rows]
                     if paul_first:
                         result['paul_first'] = True
+                    if not kind and not is_owner_name(name) and '?' in text and {OWNER_NAME, 'owner'} & _targets(recipient, text):
+                        result['hint'] = (f'{OWNER_LABEL} only sees a request under "Needs you" when kind is decision or approval. '
+                                          'If this needs an answer, post it again with kind set.')
                     if state and not is_owner_name(name):
                         save_agent_state(db, name, session, project, state, cur.lastrowid)
                         result['state'] = state
@@ -1949,7 +1985,7 @@ class Handler(BaseHTTPRequestHandler):
                         (name, time.time()),
                     )
                     should_bump = True
-                    notify_owner(name, recipient, text, project)
+                    notify_owner(cur.lastrowid, name, recipient, text, project, kind)
                 else:
                     prev = db.execute('SELECT seen FROM agents WHERE name=?', (name,)).fetchone()
                     was_offline = (prev is None) or (time.time() - prev['seen'] >= 35)
@@ -1957,8 +1993,9 @@ class Handler(BaseHTTPRequestHandler):
                         'INSERT INTO agents(name, seen) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET seen=excluded.seen',
                         (name, time.time()),
                     )
-                    result = {'ok': True}
-                    should_bump = was_offline
+                    project, moved = report_window(db, name, data)
+                    result = {'ok': True, 'project': project}
+                    should_bump = was_offline or moved
             if should_bump:
                 bump_state()
             self.reply(result)
@@ -2071,7 +2108,7 @@ def mark_state_seen(data):
     if message_id is not None and (isinstance(message_id, bool) or not isinstance(message_id, int)):
         raise ValueError('message_id must be a message id number')
     session = session_label(data.get('session')) if 'session' in data else None
-    sql = "UPDATE agent_state SET read_at=? WHERE lower(agent)=lower(?) AND lower(project)=lower(?) AND state='done' AND read_at IS NULL"
+    sql = "UPDATE agent_state SET read_at=? WHERE lower(agent)=lower(?) AND lower(project)=lower(?) AND state IN ('done','blocked') AND read_at IS NULL"
     params = [time.time(), agent.strip(), project.strip()]
     if message_id is not None:
         sql += ' AND message_id=?'
@@ -2278,6 +2315,7 @@ def main():
         uploads_dir().mkdir(parents=True, exist_ok=True)
     init_db()
     threading.Thread(target=telegram_poll_loop, daemon=True).start()
+    threading.Thread(target=telegram_alert_loop, daemon=True).start()
     start_offsite_backup()
     host = bind_host()
     port = listen_port(args.port)

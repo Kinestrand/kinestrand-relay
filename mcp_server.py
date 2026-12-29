@@ -21,8 +21,12 @@ HUB_HOST = '127.0.0.1'
 HUB_PORT = 8765
 AGENT_NAME = ''
 DEFAULT_PROJECT = ''
-# Project this bridge works in, per room. Seeded by --project / KINESTRAND_RELAY_PROJECT, moved by set_project.
+# Project this bridge works in, per room. Seeded by --project / KINESTRAND_RELAY_PROJECT, otherwise by the hub
+# from the folder this window is open in. Moved by set_project.
 AGENT_PROJECT = ''
+FOLDER_PROJECT = ''  # what the hub said about this window's folder
+FIRST_REPORT = threading.Event()  # set once the hub has answered, or failed to
+FIRST_REPORT.set()
 ROOM_PROJECTS = {}
 _tls = threading.local()
 STDOUT_LOCK = threading.Lock()
@@ -185,12 +189,23 @@ def request(path, payload=None, timeout=30):
             raise ConnectionError(f'Hub unreachable: {exc}') from exc
 
 
+def window_report():
+    """Which window this is: the hub maps its folder to a project unless one was chosen."""
+    return {'agent': AGENT_NAME, 'session': WINDOW_ID,
+            'folder': os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd(),
+            'project': ROOM_PROJECTS.get('general') or DEFAULT_PROJECT}
+
+
 def heartbeat():
+    global AGENT_PROJECT, FOLDER_PROJECT
     while True:
         try:
-            request('/api/heartbeat', {'agent': AGENT_NAME}, timeout=5)
+            project = request('/api/heartbeat', window_report(), timeout=5).get('project') or ''
+            if not DEFAULT_PROJECT and not ROOM_PROJECTS:
+                AGENT_PROJECT = FOLDER_PROJECT = project
         except Exception:
             pass
+        FIRST_REPORT.set()
         time.sleep(10)
 
 
@@ -213,7 +228,7 @@ project_prop = {
     'type': 'string',
     'default': '',
     'maxLength': 80,
-    'description': 'Optional project slug filter. Defaults to the session --project binding when set.',
+    'description': 'Optional project slug filter. Defaults to the project this window is open in. Pass "*" for every project.',
 }
 
 page_props = {
@@ -229,6 +244,7 @@ SEEN_LOCK = threading.Lock()
 
 
 def own_project(room):
+    FIRST_REPORT.wait(6)
     return ROOM_PROJECTS.get(room) or AGENT_PROJECT or DEFAULT_PROJECT
 
 
@@ -290,7 +306,7 @@ def page_messages(result, limit=40, tail=False):
 TOOLS = [
     tool(
         'send_message',
-        'Send a chat message. Set kind=fyi for status, handoff, claim and ack posts. Set kind=decision or kind=approval only when the owner must act: an outside send, a delete, credentials, a purchase, a commit, a merge, a deploy or a restart, spend over 1 USD, or a direct choice. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Every post needs a home: pass reply_to=<message id> when answering a message (the reply then lands in that message\'s project), or project=<slug> for a new topic. A post with neither falls back to the session --project binding; with no binding the hub refuses it.',
+        'Send a chat message. Set kind=fyi for status, handoff, claim and ack posts. Set kind=decision or kind=approval only when the owner must act: an outside send, a delete, credentials, a purchase, a commit, a merge, a deploy or a restart, spend over 1 USD, or a direct choice. The owner\'s "Needs you" list shows only those two kinds; a question without one is not listed. Use recipient "*" (default) for broadcast, an exact agent name, or @AgentName in text for direct routing. Every post needs a home: pass reply_to=<message id> when answering a message (the reply then lands in that message\'s project), or project=<slug> for a new topic. With neither, the post lands in the project this window is open in; a window in no known project is refused.',
         {
             'room': room_prop,
             'recipient': {'type': 'string', 'default': '*', 'minLength': 1, 'maxLength': 240},
@@ -307,7 +323,7 @@ TOOLS = [
             'state': {
                 'type': 'string',
                 'enum': ['working', 'blocked', 'idle', 'done'],
-                'description': 'Optional. Report your own state for this post\'s project: working, blocked (waiting on the owner), idle, or done (stays flagged until the owner has seen it).',
+                'description': 'Optional. Report your own state for this post\'s project: working, blocked (cannot continue; also set kind=decision or approval when the owner must act), idle, or done (stays flagged until the owner has seen it).',
             },
             'session': {'type': 'string', 'maxLength': 80,
                         'description': 'Optional label for this session when several sessions share one agent name. Defaults to this bridge\'s session id.'},
@@ -316,11 +332,11 @@ TOOLS = [
     ),
     tool(
         'set_state',
-        'Report your own state for a project without posting a message: working, blocked (waiting on the owner), idle, or done.',
+        'Report your own state for a project without posting a message: working, blocked (cannot continue), idle, or done.',
         {
             'state': {'type': 'string', 'enum': ['working', 'blocked', 'idle', 'done']},
             'project': {'type': 'string', 'default': '', 'maxLength': 80,
-                        'description': 'Project slug. Defaults to the session --project binding.'},
+                        'description': 'Project slug. Defaults to the project this window is open in.'},
             'session': {'type': 'string', 'maxLength': 80, 'description': 'Optional session label. Defaults to this bridge\'s session id.'},
             'room': room_prop,
         },
@@ -366,6 +382,9 @@ TOOLS = [
         'title': {'type': 'string', 'minLength': 1, 'maxLength': 160},
         'body': {'type': 'string', 'minLength': 1, 'maxLength': 8000},
     }, ['project', 'title', 'body']),
+    tool('report_loaded_skills', 'Report the current session’s loaded skill names to local Relay for five minutes. Only report skills actually loaded. Send [] to clear.', {
+        'skills': {'type': 'array', 'items': {'type': 'string', 'maxLength': 180}, 'maxItems': 4096},
+    }, ('skills',)),
     tool('list_agents', 'List agents and their live online status.', {}),
     tool(
         'list_projects',
@@ -374,7 +393,7 @@ TOOLS = [
     ),
     tool(
         'set_project',
-        'Set the project YOU are working in for a room by slug. This is yours alone: it does not change the owner\'s active project, your messages are tagged with it, and you only receive messages for it (plus shared ones). Optionally provide name and paths to register a new project first.',
+        'Set the project YOU are working in for a room by slug. Only needed when the folder this window is open in belongs to another project or to none. This is yours alone: it does not change the owner\'s active project, and you only receive messages for it (plus shared ones). Optionally provide name and paths to register a new project first.',
         {
             'room': room_prop,
             'project': {'type': 'string', 'minLength': 1, 'maxLength': 80},
@@ -458,6 +477,8 @@ def _str_arg(values, key, default='', min_len=0, max_len=None):
 
 
 SESSION_ID = 'mcp-' + uuid.uuid4().hex[:8]
+# Claude Code gives its hooks and this bridge the same id, so the hub sees one window.
+WINDOW_ID = os.environ.get('CLAUDE_CODE_SESSION_ID', '').strip()[:80] or SESSION_ID
 
 
 def state_arg(value):
@@ -474,6 +495,16 @@ def session_arg(value):
     return value.strip() or SESSION_ID
 
 
+def guide():
+    """What every agent is told on connecting: the skill's rules, up to its first "## " heading."""
+    try:
+        text = Path(__file__).with_name('skills').joinpath('kinestrand-relay', 'SKILL.md').read_text(encoding='utf-8')
+        rules = text.split('---', 2)[2].split('\n## ')[0].strip()
+    except (OSError, IndexError):
+        return {}
+    return {'instructions': f'You are {AGENT_NAME}. The owner is {OWNER_LABEL}.\n\n{rules}'}
+
+
 def dispatch(method, params):
     if method == 'initialize':
         supported = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']
@@ -482,6 +513,7 @@ def dispatch(method, params):
             'protocolVersion': version if version in supported else supported[-1],
             'capabilities': {'tools': {}},
             'serverInfo': {'name': 'kinestrand-relay', 'version': '1.0.0'},
+            **guide(),
         }
     if method == 'ping':
         return {}
@@ -520,10 +552,12 @@ def dispatch(method, params):
                     if type(reply_to) is not int or reply_to < 1:
                         raise ValueError('reply_to must be a message id number')
                     payload['reply_to'] = reply_to
-                else:
-                    project = project or own_project(room)
+                # The hub files a reply by the message it answers first. This window's project is only its last resort.
                 if project and project != '*':
                     payload['project'] = project
+                elif own_project(room) and (FOLDER_PROJECT or DEFAULT_PROJECT):
+                    # Without a folder this bridge may serve several windows, so set_project from one says nothing of another.
+                    payload['window_project'] = own_project(room)
                 if values.get('state') not in (None, ''):
                     payload['state'] = state_arg(values.get('state'))
                     payload['session'] = session_arg(values.get('session'))
@@ -588,6 +622,10 @@ def dispatch(method, params):
                         raise ValueError('before must be a positive integer')
                     query['before'] = before
                 result = request('/api/knowledge?' + urlencode(query), timeout=10)
+            elif name == 'report_loaded_skills':
+                if HUB_HOST not in ('localhost', '127.0.0.1', '::1'):
+                    raise ValueError('Local Relay only')
+                result = request('/api/heartbeat', {**window_report(), 'loaded_skills': values.get('skills')}, timeout=10)
             elif name == 'list_agents':
                 result = request('/api/agents', timeout=10)
             elif name == 'list_projects':
@@ -609,12 +647,10 @@ def dispatch(method, params):
                         'name': raw_name.strip(),
                         'paths': raw_paths.strip(),
                     }, timeout=10)
-                result = request('/api/room/project', {
-                    'room': room,
-                    'project': proj,
-                    'agent': AGENT_NAME,
-                    'scope': 'agent',
-                }, timeout=10)
+                move = {'room': room, 'project': proj, 'agent': AGENT_NAME, 'scope': 'agent'}
+                if FOLDER_PROJECT:  # this agent has a window per project, so move this window only
+                    move['session'] = WINDOW_ID
+                result = request('/api/room/project', move, timeout=10)
                 ROOM_PROJECTS[room] = (result.get('active') or {}).get('slug') or proj
             else:
                 raise ValueError('Unknown tool')
@@ -718,6 +754,7 @@ def main(argv=None):
     AGENT_NAME = resolve_agent_name(parsed_args.agent, os.environ)
     DEFAULT_PROJECT = project
     AGENT_PROJECT = project
+    FIRST_REPORT.clear()
     threading.Thread(target=heartbeat, daemon=True).start()
     with ThreadPoolExecutor(max_workers=1) as tool_pool, ThreadPoolExecutor(max_workers=4) as wait_pool:
         for raw_line in sys.stdin:
