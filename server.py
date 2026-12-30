@@ -1480,6 +1480,25 @@ class Handler(BaseHTTPRequestHandler):
                 return True
         return False
 
+    def local_skills(self):
+        host, port = split_host_header(self.headers.get('Host', ''))
+        return (not cloud_mode() and self.client_address[0] in ('127.0.0.1', '::1')
+                and host in ('localhost', '127.0.0.1', '[::1]')
+                and port == str(self.server.server_port)
+                and not any(k in self.headers for k in ('Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host')))
+
+    def skill_request(self, data=None):
+        if not self.local_skills() or (data is not None and
+                self.headers.get('Origin') != 'http://' + self.headers.get('Host', '')):
+            return self.reply({'error': 'Open Relay directly on this computer'}, 403)
+        try:
+            import relay_skills
+            return self.reply(relay_skills.handle(data))
+        except ValueError as exc:
+            return self.reply({'error': str(exc)}, 409)
+        except (OSError, RuntimeError, ImportError):
+            return self.reply({'error': 'Check skill folders, permissions and links, then refresh.'}, 409)
+
     def wants_local_paths(self):
         return self.headers.get('X-Relay-Local-Paths') == '1'
 
@@ -1544,11 +1563,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('Cache-Control', 'no-cache')  # a cached old icon made the tab keep the previous logo
                 self.end_headers()
                 self.wfile.write(body)
+            elif url.path == '/api/skills':
+                return self.skill_request()
             elif url.path == '/api/config':
                 self.reply({
                     'name': 'Kinestrand Relay',
                     'owner': OWNER_LABEL,
                     'reveal': not cloud_mode(),
+                    'skills': self.local_skills(),
                 })
             elif url.path.startswith('/uploads/'):
                 ident = url.path.removeprefix('/uploads/')
@@ -1743,7 +1765,7 @@ class Handler(BaseHTTPRequestHandler):
             '/api/uploads', '/api/knowledge', '/api/work',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
             '/api/projects/merge', '/api/projects/rename', '/api/projects/reveal',
-            '/api/prefs', '/api/agent_state', '/api/agent_state/seen',
+            '/api/skills', '/api/prefs', '/api/agent_state', '/api/agent_state/seen',
         }
         if path not in valid_paths:
             return self.reply({'error': 'Not found'}, 404)
@@ -1762,6 +1784,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('JSON object required')
 
             include_local = self.wants_local_paths()
+            if path == '/api/skills':
+                return self.skill_request(data)
             if path == '/api/uploads':
                 return self.reply({'attachment': save_upload(data, include_local_path=include_local)}, 201)
 
@@ -1894,6 +1918,12 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
                 raise ValueError('Agent name required, up to 80 characters')
             name = name.strip()
+
+            if path == '/api/heartbeat' and 'loaded_skills' in data:
+                if not self.local_skills():
+                    return self.reply({'error': 'Local reports only'}, 403)
+                import relay_skills
+                relay_skills.report(name, session_label(data.get('session')), data['loaded_skills'])
 
             should_bump = False
             with connect() as db:

@@ -8,6 +8,7 @@
 <link rel="icon" type="image/png" sizes="256x256" href="/favicon.png?v=3">
 <link rel="icon" href="/favicon.ico?v=3" sizes="any">
 <link rel="apple-touch-icon" href="/favicon.png?v=3">
+<link rel="manifest" href="/manifest.json">
 <style>
 /* Hallmark review: Kinestrand Relay dashboard */
 :root{
@@ -363,7 +364,7 @@ aside h1 span{display:block}
 #work .panel,.dash-body .card,.dash-body>section{border-radius:10px}
 #workAdd,#openSettings,#tgBtn{border-radius:2px;min-height:40px}
 #workAdd:focus-visible,#workAdd:hover{outline:2px solid var(--relay-orange);outline-offset:2px}
-#projectTree{max-height:42vh;overflow-y:auto;scrollbar-gutter:stable}
+#projectTree{overflow-y:auto;scrollbar-gutter:stable}
 #projectTree:focus-within{scroll-padding-block:8px}
 #work .panel-title{font-size:calc(18px*var(--ts))}
 #work .panel:first-child{border-left:3px solid var(--relay-orange)}
@@ -420,6 +421,88 @@ aside h1 span{display:block}
 .fyi-line .fyi-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fyi-line .fyi-time{flex:none;color:var(--dim2)}
 .msg-state{display:inline-block;margin-left:8px}
+/* Put the inbox and conversation ahead of the two side panels. */
+:root{--fd:var(--f);--r:6px}
+aside h1{font-size:calc(21px*var(--ts));line-height:1.4;font-weight:550;letter-spacing:-.5px;margin:4px 0 15px}
+aside h1 span{display:inline}
+#roomTitle,.dash-head h2{font-size:calc(17px*var(--ts));font-weight:500;letter-spacing:0}
+.dash-head{padding:16px;gap:12px}
+#dashClock{font-size:calc(15px*var(--ts));font-weight:var(--fw)}
+#work .panel,.dash-body>section{padding:15px 16px}
+#work,.dash-body{gap:14px}
+.dash-body{padding:14px}
+#work .panel-title{font-size:calc(17px*var(--ts));font-weight:500;letter-spacing:0}
+#work #attentionHeading{font-size:calc(21px*var(--ts))}
+.dash-body section>details>summary,.ptree-head .caption,details.agents-dd>summary{
+ font:500 calc(15px*var(--ts))/1.5 var(--fd);letter-spacing:0}
+.graph-row{padding:14px 4px;gap:7px}
+.graph-row strong,.graph-total,.views button,.card .nm,#openSettings,#tgBtn,#workAdd,#send,.message .name,#pinnedPanel>summary,#pinnedPanel .pin-kind,#pinnedPanel .pin-who,.fyi-line .fyi-who{font-weight:var(--fw)}
+.graph-row strong,.graph-total{font-size:calc(15px*var(--ts))}
+.graph-track{height:4px}
+#workAdd,#openSettings,#tgBtn{border-radius:6px}
+.prow,.agent{padding-block:8px}
+.pname{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.ppath{display:none}
+.proll,.pagents{margin-bottom:6px}
+.dash-body .card{background:transparent;border-radius:0;border:0;border-bottom:1px solid var(--line);padding:12px 2px}
+.dash-body .card:hover{background:var(--panel2)}
+.card .sub{margin-top:4px}
+.card .msg{font-size:calc(13px*var(--ts));line-height:1.55}
+.card:not(.open):not(.st-waiting) .msg{color:var(--dim);-webkit-line-clamp:1}
+#pinnedPanel>summary{padding:10px 14px}
+#pinnedPanel li{padding:7px}
+.message .text{font-size:calc(15px*var(--ts));line-height:1.62}
+#chatScope{width:auto;max-width:100%;font-size:calc(13px*var(--ts))}
+.target-bar{padding:10px 0 4px;border-top:1px solid var(--line)}
+#targetLabel,#routeTitle{overflow-wrap:anywhere;color:var(--text)}
+#routePanel .route-proof{border-top:1px solid var(--line);padding-top:10px}
+#routeTitle{font-size:calc(15px*var(--ts));font-weight:500}
+#routeList{font-size:calc(13px*var(--ts));margin-top:8px;color:var(--dim)}
+.route-row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:6px 0;overflow-wrap:anywhere}
+.route-row span:first-child{color:var(--text)}
+.route-row .reported{color:var(--accent)}
+#routeResult{color:var(--dim);font-size:calc(12px*var(--ts));overflow-wrap:anywhere}
+#routeResult:not(:empty){flex-basis:100%}
+/* Sidebar: Projects takes every free pixel; the rest keeps its own height. */
+.room-controls{flex:1 0 auto;display:flex;flex-direction:column;height:0;min-height:360px;margin-bottom:0}
+.room-controls>*{flex:none}
+.room-controls>#projectTree{flex:1 1 0;min-height:120px}
+#agents{height:var(--agents-h,150px);max-height:50vh;overflow-y:auto}
+#agentsResize{height:8px;margin-top:4px;cursor:row-resize;touch-action:none;border-top:1px solid var(--line)}
+#agentsResize:hover,#agentsResize:focus-visible,#agentsResize.drag{background:var(--accent);opacity:.55;outline:none}
+.room-controls:has(.agents-dd:not([open])) #agentsResize{display:none}
+details.agents-dd>summary{margin:6px 0 4px}
+#openSettings{margin-top:6px}
+#openSettings,#tgBtn{min-height:32px;padding:4px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tgBtn{font-size:calc(12px*var(--ts))}
+.credits{margin-top:0;padding-top:2px}
+@media(max-width:600px){#work .panel,.dash-body>section{padding:12px}.target-bar{margin:4px 10px 0;padding:5px 0}#recipient{width:125px}#work #attentionHeading{font-size:calc(17px*var(--ts))}}
+.fyi-line{grid-column:1 / -1;align-items:center;padding:6px 2px}
+.fyi-line .fyi-who{flex:0 1 auto;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.message.to-me{border-left-width:3px;background:color-mix(in srgb,var(--relay-orange) 6%,var(--panel));box-shadow:none}
+.message.mine{background:color-mix(in srgb,var(--accent) 5%,var(--panel))}
+.route-proof{font-size:calc(12px*var(--ts));color:var(--dim);margin-top:7px}
+#targetLabel{font-size:calc(14px*var(--ts))}
+#skillPanel{width:min(920px,94vw);border-radius:10px}
+#skillPanel[open]{display:flex;flex-direction:column;overflow:hidden}
+#skillPanel h2,#skillPanel h3{margin:0;overflow-wrap:anywhere}
+#skillPanel h3{font-size:1.12rem;font-weight:550}
+.skillTools,.skillLine{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.skillTools{padding:12px 16px}
+.skillTools input{flex:1;min-width:120px}
+#skillPanel select,#skillPanel input{width:auto;max-width:100%;padding:7px}
+#skillBody{display:grid;grid-template-columns:40% 1fr;height:56vh;min-height:0;border-top:1px solid var(--line)}
+#skillList,#skillDetail{overflow:auto;min-width:0;padding:10px}
+#skillList{border-right:1px solid var(--line)}
+#skillList button{display:block;text-align:left;width:100%;padding:9px;border:0;background:transparent;font-weight:450;overflow-wrap:anywhere;white-space:normal}
+#skillList button:hover,#skillList button[aria-pressed=true]{background:var(--accent-tint);color:var(--accent)}
+#skillPanel small{display:block;color:var(--dim);font-size:.85em;margin-top:4px}
+#skillPanel .skillLine{padding:9px 4px;border-bottom:1px solid var(--line);justify-content:space-between;overflow-wrap:anywhere}
+#skillDetail{padding:16px}
+#skillDetail select{flex:1;min-width:80px}
+#skillStatus{padding:9px 16px;color:var(--dim);border-top:1px solid var(--line);max-height:14vh;overflow:auto}
+#skillDetail .skillRemove{color:var(--bad);margin-top:16px}
+@media(max-width:650px){#skillBody{grid-template-columns:1fr;grid-template-rows:34% 66%}#skillList{border-bottom:1px solid var(--line)}}
 </style>
 </head>
 <body>
@@ -427,7 +510,7 @@ aside h1 span{display:block}
 <aside id="roomControls" aria-label="Chat controls">
   <button type="button" id="roomMenuClose" popovertarget="roomControls" popovertargetaction="hide">Close menu</button>
   <h1>Kinestrand <span>Relay</span></h1>
-  <p class="tagline">Chat hub for your AI coding agents</p>
+
   <div class="room-controls">
   <div class="ptree-head"><div class="caption">Projects</div><button type="button" id="toggleAddProj" title="Register a project">+</button></div>
   <select id="projectSelect" aria-label="Active project" hidden></select>
@@ -440,6 +523,7 @@ aside h1 span{display:block}
     <button type="submit">Save project</button>
   </form>
 
+  <div id="agentsResize" role="separator" aria-controls="agents" aria-orientation="horizontal" aria-label="Resize the Agents list" tabindex="0" title="Drag to give Projects or Agents more room"></div>
   <details class="agents-dd" open><summary title="Click a name to @mention it">Agents</summary>
   <div id="agents"></div>
   <button type="button" id="restoreAgents" hidden></button></details>
@@ -456,8 +540,7 @@ aside h1 span{display:block}
       <div id="tgMsg" style="margin-top:6px"></div>
     </div>
   </div>
-  <div class="credits"><b>Kinestrand Relay</b><br>Free to use and modify<br>Not for resale<br>Created by Paul Griswold<br>&copy; 2026 Kinestrand LLC<br>Source-available: AGPL-3.0<br>with Commons Clause</div>
-  <small title="Agents appear online while their MCP bridge sends heartbeats. Names are labels, not authenticated identities.">Runs on your computer. Updates live.</small>
+  <div class="credits" title="Kinestrand Relay. Free to use and modify. Not for resale. Created by Paul Griswold. Source-available: AGPL-3.0 with Commons Clause. Runs on your computer and updates live. Agents appear online while their MCP bridge sends heartbeats. Names are labels, not authenticated identities.">&copy; 2026 Kinestrand LLC</div>
 </aside>
 <main>
   <header>
@@ -514,7 +597,8 @@ aside h1 span{display:block}
     <label for="recipient">Send to</label>
     <input id="recipient" list="recipients" value="*" maxlength="240" aria-label="Recipient" title="Leave * to broadcast or use @AgentName in your message for direct routing">
     <datalist id="recipients"><option value="*">All agents</option></datalist>
-    <span id="targetLabel">All agents (or type @AgentName)</span>
+    <span id="targetLabel"></span>
+    <span id="routeResult" role="status"></span>
   </div>
 
   <div class="compose-wrap">
@@ -542,6 +626,11 @@ aside h1 span{display:block}
     <section id="waitPanel" aria-label="Waiting on you">
       <h3><span id="waitTitle">Waiting on you</span><span class="n" id="waitCount"></span></h3>
       <div id="waitList"></div>
+    </section>
+    <section id="routePanel" aria-labelledby="routeTitle">
+      <div id="routeTitle"></div>
+      <div id="routeList"></div>
+      <div class="route-proof" title="Relay records posts and reports. It cannot confirm which project is open in each agent’s app.">Agent app project links · Unverified</div>
     </section>
     <section id="knowledgePanel" aria-label="Project knowledge"><details>
       <summary id="knowledgeHeading">Project knowledge <span id="knowledgeProjectLabel"></span></summary>
@@ -578,9 +667,25 @@ aside h1 span{display:block}
   </form>
 </dialog>
 
+<dialog id="skillPanel" aria-labelledby="skillTitle">
+  <div class="set-head"><h2 id="skillTitle">Agent skills</h2><div class="skillTools">
+    <button id="skillRefresh">Refresh</button><button id="skillClose">Close</button>
+  </div></div>
+  <div class="skillTools">
+    <select id="skillView" aria-label="Skill view">
+      <option value="folders">Skill folders</option><option value="loaded">Reported loaded</option>
+    </select>
+    <input id="skillQuery" type="search" aria-label="Search skills" placeholder="Search skills">
+    <select id="skillFilter" aria-label="Filter by agent"></select>
+  </div>
+  <div id="skillBody"><div id="skillList"></div><div id="skillDetail"></div></div>
+  <div id="skillStatus" role="status"></div>
+</dialog>
+
 <dialog id="settings" aria-labelledby="setTitle">
   <div class="set-head"><h2 id="setTitle">Settings</h2><button type="button" id="setClose">Close</button></div>
   <div class="set-body">
+    <button type="button" hidden id="openSkills" style="margin-top:12px">Manage skills</button>
     <label for="identity">Your name</label>
     <input id="identity" type="text" maxlength="80" value="">
     <label for="textFont">Font</label>
@@ -611,6 +716,7 @@ let room = 'general', cursor = 0, stream = null, reconnectTimer = null, reconnec
 let knownAgents = [], projectsList = [], activeProject = {slug: 'shared', name: 'Shared / General', paths: ''};
 let canReveal = false, revealKnown = false;
 let mentionItems = [], mentionIndex = 0, mentionStart = -1;
+let replyRoute = null;
 let pendingImages = [], sending = false;
 let latestByAgent = new Map(), latestByPair = new Map(), projectStats = new Map(), viewVersion = 0;
 let waitingOnViewer = [], openRows = new Set(), projectFilter = sessionStorage.getItem('agent-chat-project-filter') || '';
@@ -678,7 +784,7 @@ function append(rows) {
       row.classList.add('to-me');
       content.append(el('span', 'to-me-tag', 'To you', 'This message is addressed to you'));
     }
-    if (m.project && m.project !== 'shared') {
+    if (m.project) {
       const tag = document.createElement('span');
       tag.className = 'proj-tag';
       tag.textContent = formatProjectName(m.project);
@@ -1037,7 +1143,10 @@ function replyButton(report, keyPrefix) {
     closeThread(); showView('chat');
     $('recipient').value = report.agent;
     const box = $('text');
-    if (!box.value.trim()) box.value = 'Re #' + report.id + ': ';
+    if (replyRoute && box.value.startsWith('Re #' + replyRoute.id + ': ')) box.value = box.value.slice(('Re #' + replyRoute.id + ': ').length);
+    box.value = 'Re #' + report.id + ': ' + box.value;
+    replyRoute = report;
+    updateTargetLabel();
     box.focus(); box.setSelectionRange(box.value.length, box.value.length);
   };
   return reply;
@@ -1339,6 +1448,7 @@ async function refreshReveal() {
   try {
     const cfg = await (await fetch('/api/config')).json();
     canReveal = cfg.reveal === true;
+    $('openSkills').hidden = !cfg.skills;
   } catch {
     canReveal = false;
   }
@@ -1385,6 +1495,7 @@ function renderProjectTree() {
         });
         if (folders.length > 3) loc.append(document.createElement('br'), '+' + (folders.length - 2) + ' more');
       }
+      name.title = where.title;
       textWrap.append(name, loc);
       const more = document.createElement('button'); more.type = 'button'; more.className = 'pmenu-btn'; more.textContent = '⋯'; more.title = 'Project options';
       more.setAttribute('aria-expanded', String(openMenu === p.slug));
@@ -1725,6 +1836,7 @@ function renderActiveProject(active) {
   if (!active) return;
   const changedProject = activeProject.slug !== active.slug;
   activeProject = active;
+  updateTargetLabel();
   if (changedProject) { applyMessageFilters(); renderProjectTree(); renderAgents(knownAgents); }
   selectKnowledgeProject(active.slug || 'shared', active.latest_note_id);
   const label = active.name || active.slug || 'Shared / General';
@@ -1779,8 +1891,8 @@ function insertAgentMention(name) {
 
 function detectMentions(text) {
   const knownLower = new Map(knownAgents.map(a => [a.name.toLowerCase(), a.name]));
-  const re = /(^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]{1,80})/g;
-  const trimmedStart = text.length - text.trimStart().length;
+  const re = /(^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]{1,80})(?![A-Za-z0-9_.-/(])/g;
+  let trimmedStart = text.length - text.trimStart().length;
   const found = [];
   let m;
   while ((m = re.exec(text)) !== null) {
@@ -1792,23 +1904,64 @@ function detectMentions(text) {
     let resolved = null;
     if (knownLower.has(low)) resolved = knownLower.get(low);
     else if (atPos === trimmedStart) resolved = raw;
+    if (atPos === trimmedStart) {
+      trimmedStart = re.lastIndex;
+      while (trimmedStart < text.length && /[ ,;\t]/.test(text[trimmedStart])) trimmedStart++;
+    }
     if (resolved && !found.includes(resolved)) found.push(resolved);
   }
   return found;
 }
 
-function updateTargetLabel() {
+function composeProject() {
+  if (workThread) return workItems.find(w => w.id === workThread)?.project || '';
+  if (replyRoute && $('text').value.startsWith('Re #' + replyRoute.id + ':')) return replyRoute.project || 'shared';
+  replyRoute = null;
+  return currentChatProject() || activeProject.slug;
+}
+
+function routeNames() {
   const rec = $('recipient').value.trim();
-  if (rec && rec !== '*') {
-    $('targetLabel').textContent = 'Direct to ' + rec;
-    return;
+  if (!rec || rec === '*') return detectMentions($('text').value);
+  const names = rec.split(',').map(n => n.trim().replace(/^@+/, '')).filter(Boolean);
+  return names.includes('*') ? [] : names;
+}
+
+function updateTargetLabel() {
+  const project = composeProject();
+  const names = routeNames();
+  $('targetLabel').textContent = project ? formatProjectName(project) + ' → ' + (names.join(', ') || 'All agents') : 'Project unavailable';
+  renderRoutes(project, names);
+}
+
+function renderRoutes(project, names) {
+  if ($('messages').hidden) { project = activeProject.slug; names = []; }
+  $('routeTitle').textContent = 'Agent activity · ' + (formatProjectName(project) || 'Project unavailable');
+  const list = $('routeList');
+  const agents = new Map();
+  for (const a of knownAgents) {
+    if (a.online && !isAgentHidden(a.name) && !isOwnerName(a.name)) agents.set(a.name.toLowerCase(), a.name);
   }
-  const mentions = detectMentions($('text').value);
-  if (mentions.length) {
-    $('targetLabel').textContent = 'Direct via @mention: ' + mentions.join(', ');
-  } else {
-    $('targetLabel').textContent = 'All agents (or type @AgentName)';
+  const reports = new Map();
+  for (const s of reportedStates) {
+    if (s.project !== project || isAgentHidden(s.agent, project)) continue;
+    const key = s.agent.toLowerCase();
+    agents.set(key, s.agent);
+    if (!reports.has(key) || s.updated > reports.get(key).updated) reports.set(key, s);
   }
+  const targets = names.length ? names : [...agents.values()].sort();
+  const rows = targets.map(name => {
+    const key = name.toLowerCase();
+    const agent = knownAgents.find(a => a.name.toLowerCase() === key);
+    const report = reports.get(key);
+    const row = el('div', 'route-row');
+    const presence = !agent ? 'Unknown' : agent.online ? 'Online' : 'Offline';
+    row.append(el('span', '', (agent?.name || name) + ' · ' + presence),
+      el('span', report ? 'reported' : '', report ? report.state + ' · ' + dashboardAge(report.updated) : 'No project report',
+        report ? 'Latest status from session ' + report.session + ' · ' + dashboardTime(report.updated) : 'No status reported for this project'));
+    return row;
+  });
+  list.replaceChildren(...(rows.length ? rows : [el('span', '', 'No online agents or project reports')]));
 }
 
 function hideMentionMenu() {
@@ -1986,7 +2139,10 @@ $('compose').onsubmit = async e => {
   sending = true;
   const sendRoom = room;
   const sendRecipient = $('recipient').value.trim() || '*';
-  const sendProject = activeProject.slug;
+  const sendProject = composeProject();
+  if (!sendProject) { sending = false; $('error').textContent = 'Assignment project unavailable.'; return; }
+  const replyId = !workThread && replyRoute?.id;
+  $('routeResult').textContent = '';
   const sendImages = [...pendingImages];
   $('send').disabled = true;
   $('imageButton').disabled = true;
@@ -2005,10 +2161,14 @@ $('compose').onsubmit = async e => {
         attachments,
         recipient: sendRecipient,
         project: sendProject,
+        ...(replyId ? {reply_to:replyId} : {}),
       }),
     });
     const result = await r.json();
     if (!r.ok) throw Error(result.error);
+    $('routeResult').dataset.id = result.id;
+    $('routeResult').textContent = 'Saved #' + result.id + ' in ' + formatProjectName(result.project || sendProject)
+      + ' → ' + (result.recipient === '*' ? 'All agents' : result.recipient) + ' · Read unconfirmed';
     // Only the ordered event stream may advance the message cursor.
     $('text').value = '';
     pendingImages.forEach(item => URL.revokeObjectURL(item.preview));
@@ -2226,6 +2386,173 @@ $('openSettings').onclick = () => {
   renderIconList();
   $('settings').showModal();
 };
+let skillData, skillBusy = false, skillName = '';
+const skillLoaded = () => $('skillView').value === 'loaded';
+function skillNode(tag, text, parent) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}
+function skillSelect(parent, label, options) {
+  const sel = skillNode('select', '', parent);
+  sel.setAttribute('aria-label', label);
+  options.forEach(a => sel.add(new Option(a,a)));
+  return sel;
+}
+function skillFilters() {
+  const filter = $('skillFilter'), old = filter.value;
+  const agents = skillLoaded() ? [...new Set(skillData.reports.map(r => r.agent))] : skillData.agents;
+  filter.replaceChildren(new Option('All agents',''));
+  if (!skillLoaded()) filter.add(new Option('Archived only','*'));
+  agents.forEach(a => filter.add(new Option(a,a)));
+  filter.value = [...filter.options].some(o => o.value === old) ? old : '';
+  renderSkills();
+}
+function renderSkills() {
+  if (!skillData) return;
+  const agent = $('skillFilter').value, q = $('skillQuery').value.trim().toLowerCase();
+  const list = $('skillList'), detail = $('skillDetail');
+  list.replaceChildren();
+  detail.replaceChildren();
+  let rows;
+  if (skillLoaded()) {
+    const names = new Map();
+    for (const r of skillData.reports) {
+      if (agent && r.agent !== agent) continue;
+      for (const name of r.loaded) {
+        if (!names.has(name)) names.set(name, {name, assigned:[], reports:[]});
+        const row = names.get(name);
+        row.assigned.push(r.agent);
+        row.reports.push(r);
+      }
+    }
+    rows = [...names.values()].sort((a,b) => a.name.localeCompare(b.name));
+  } else {
+    rows = skillData.skills.filter(s => !agent || (agent === '*' ?
+      !s.assigned.length && s.sources.some(a => a.startsWith('Archived · ')) : s.assigned.includes(agent)));
+  }
+  rows = rows.filter(s => s.name.toLowerCase().includes(q));
+  const selected = rows.find(s => s.name === skillName) || rows[0];
+  const status = $('skillStatus');
+  status.textContent = skillLoaded() ? rows.length + ' skills reported in the last 5 minutes' :
+    rows.length + ' skills' + (skillData.warnings.length ? ' · ' + skillData.warnings.join(', ') : '');
+  if (!selected) {
+    skillNode('small', skillLoaded() ? 'No matching reports in the last 5 minutes' : 'No matching skills', list);
+    return;
+  }
+  skillName = selected.name;
+  let current;
+  for (const row of rows) {
+    const btn = skillNode('button', row.name, list);
+    btn.setAttribute('aria-pressed', String(row === selected));
+    if (row === selected) current = btn;
+    const labels = row.assigned.length ? row.assigned : row.sources;
+    skillNode('small', labels.slice(0,3).join(', ') + (labels.length>3 ? ' +' + (labels.length-3) : ''), btn);
+    btn.onclick = () => {
+      current.setAttribute('aria-pressed','false');
+      current = btn;
+      btn.setAttribute('aria-pressed','true');
+      skillName = row.name;
+      showSkill(row);
+    };
+  }
+  showSkill(selected);
+  current.scrollIntoView({block:'nearest'});
+}
+function showSkill(row) {
+  const detail = $('skillDetail');
+  detail.replaceChildren();
+  detail.scrollTop = 0;
+  const line = () => {
+    const div = skillNode('div','',detail);
+    div.className = 'skillLine';
+    return div;
+  };
+  skillNode('h3', row.name, detail);
+  if (row.reports) {
+    for (const r of row.reports) {
+      const div = line();
+      skillNode('span', r.agent, div);
+      skillNode('small', [r.session,new Date(r.at*1000).toLocaleTimeString()].filter(Boolean).join(' · '), div);
+    }
+    return;
+  }
+  for (const a of row.sources.filter(a => a.endsWith('(built-in)') || a === 'Shared library')) {
+    skillNode('small', a + ' · Read only', detail);
+  }
+  const options = skillData.agents.filter(a => !row.assigned.includes(a));
+  if (options.length) {
+    const from = line();
+    skillNode('span','Copy from',from);
+    const src = skillSelect(from,'Copy from',row.sources);
+    if (row.sources.includes($('skillFilter').value)) src.value = $('skillFilter').value;
+    const to = line();
+    skillNode('span','To',to);
+    const dst = skillSelect(to,'Assign to',options);
+    const placeholder = new Option('Choose agent','',true,true);
+    placeholder.disabled = true;
+    dst.add(placeholder,0);
+    dst.value = '';
+    const add = skillNode('button','Add',to);
+    add.disabled = true;
+    dst.onchange = () => { add.disabled = !dst.value; };
+    add.onclick = () => changeSkill(row,'add',dst.value,src.value);
+  }
+  for (const a of row.assigned) {
+    const div = line();
+    skillNode('span',a,div);
+    const remove = skillNode('button','Remove',div);
+    remove.setAttribute('aria-label','Remove from ' + a);
+    remove.onclick = () => changeSkill(row,'remove',a);
+  }
+  if (row.assigned.length > 1) {
+    const all = skillNode('button','Remove from all',detail);
+    all.className = 'skillRemove';
+    all.onclick = () => changeSkill(row,'removeAll');
+  }
+}
+async function changeSkill(row, action, agent, source) {
+  if (skillBusy) return;
+  const targets = agent ? [agent] : row.assigned;
+  const shared = targets.includes('Shared (.agents)') ?
+    ' This changes the shared folder for every agent that reads it.' :
+    row.assigned.includes('Shared (.agents)') ? ' The shared copy will remain available to agents that read it.' : '';
+  const prompt = action === 'add' ? 'Copy ' + row.name + ' from ' + source + ' to ' + agent + '?' :
+    'Remove ' + row.name + ' from ' + targets.join(', ') + '? Relay will archive the removed folders.';
+  if (!confirm(prompt + shared)) return;
+  await readSkills({name:row.name, revision:row.revision, action, agent, source});
+}
+async function readSkills(change) {
+  if (skillBusy) return;
+  skillBusy = true;
+  $('skillBody').inert = true;
+  $('skillStatus').textContent = change ? 'Updating skill folders…' : 'Reading skills…';
+  let saved = false;
+  try {
+    if (change) {
+      await postJSON('/api/skills', change);
+      saved = true;
+    }
+    const r = await fetch('/api/skills');
+    const data = await r.json();
+    if (!r.ok) throw Error(data.error || 'Cannot read skills');
+    skillData = data;
+    skillFilters();
+    if (saved) $('skillStatus').textContent = change.name + (change.action === 'add' ?
+      ' added to ' + change.agent : ' archived') + ' · ' + $('skillStatus').textContent;
+  } catch(e) {
+    $('skillStatus').textContent = (saved ? 'Saved. Refresh failed. ' : '') + e.message;
+  } finally {
+    skillBusy = false;
+    $('skillBody').inert = false;
+  }
+}
+$('openSkills').onclick = () => { $('skillPanel').showModal(); readSkills(); };
+$('skillClose').onclick = () => $('skillPanel').close();
+$('skillRefresh').onclick = () => readSkills();
+$('skillView').onchange = () => { if (skillData) skillFilters(); };
+$('skillQuery').oninput = $('skillFilter').onchange = renderSkills;
 $('setClose').onclick = () => $('settings').close();
 $('settings').onclick = event => { if (event.target === $('settings')) $('settings').close(); };
 
@@ -2324,6 +2651,7 @@ function fileUnderThread(text, hasImages) {
 function closeThread() {
   if (!workThread) return;
   workThread = 0;
+  updateTargetLabel();
   $('threadBar').hidden = true;
   applyMessageFilters();
   $('messages').scrollTop = $('messages').scrollHeight;
@@ -2581,7 +2909,7 @@ function renderProjectGraphs() {
     return waiting(b[1]) - waiting(a[1]) || b[1].length - a[1].length || a[0].localeCompare(b[0]);
   });
   const max = Math.max(1, ...rows.map(([, items]) => items.length));
-  const buttons = rows.map(([key, items]) => {
+  const buttons = rows.filter(([, items]) => items.length).map(([key, items]) => {
     const name = key ? formatProjectName(key) : 'Unassigned project';
     const row = el('button', 'graph-row');
     row.type = 'button';
@@ -2727,6 +3055,33 @@ async function checkPageCopy() {
 }
 checkPageCopy();
 setInterval(checkPageCopy, 120000);
+
+// Drag (or arrow-key) the divider between Projects and Agents; the height is remembered.
+(() => {
+  const bar = $('agentsResize'), list = $('agents'), key = 'kinestrand-relay-agents-height';
+  const apply = h => {
+    h = Math.round(Math.max(40, Math.min(h, innerHeight / 2)));
+    list.style.setProperty('--agents-h', h + 'px');
+    bar.setAttribute('aria-valuemin', '40');
+    bar.setAttribute('aria-valuemax', String(Math.round(innerHeight / 2)));
+    bar.setAttribute('aria-valuenow', String(h));
+    return h;
+  };
+  const save = h => localStorage.setItem(key, String(apply(h)));
+  let y, start;
+  apply(Number(localStorage.getItem(key)) || 150);
+  bar.onpointerdown = e => {
+    e.preventDefault(); bar.setPointerCapture(e.pointerId); bar.classList.add('drag');
+    y = e.clientY; start = list.getBoundingClientRect().height;
+  };
+  bar.onpointermove = e => { if (bar.hasPointerCapture(e.pointerId)) apply(start + y - e.clientY); };
+  bar.onpointerup = e => { bar.classList.remove('drag'); save(start + y - e.clientY); };
+  bar.onpointercancel = () => { bar.classList.remove('drag'); apply(start); };
+  bar.onkeydown = e => {
+    const step = {ArrowUp: 20, ArrowDown: -20}[e.key];
+    if (step) { e.preventDefault(); save(list.getBoundingClientRect().height + step); }
+  };
+})();
 
 // Drag (or arrow-key) the divider to resize the "Who is doing what" column; the width is remembered.
 (() => {
@@ -2961,21 +3316,6 @@ renderProjectTree = function () {
   }
 };
 
-const baseRenderAgentsUpgrade = renderAgents;
-renderAgents = function (agents) {
-  baseRenderAgentsUpgrade(agents);
-  if (!reportedStates.length) return;
-  for (const row of $('agents').querySelectorAll('.agent')) {
-    const name = row.querySelector('span:nth-child(2)')?.textContent || '';
-    const mine = reportedStates.filter(s => s.agent.toLowerCase() === name.toLowerCase())
-      .sort((a, b) => ((REPORT_ORDER[a.state] ?? 9) - (REPORT_ORDER[b.state] ?? 9)) || b.updated - a.updated);
-    if (!mine.length) continue;
-    const badge = stateBadge(mine[0]);
-    badge.title += ' · ' + formatProjectName(mine[0].project);
-    row.querySelector('.arm')?.before(badge);
-  }
-};
-
 function isCompactFYI(m, row) {
   const from = String(m.agent || '').toLowerCase();
   if (viewerNames().includes(from) || isOwnerName(from)) return false;
@@ -2990,6 +3330,18 @@ function isCompactFYI(m, row) {
 }
 
 function decorateMessages() {
+  // A citation is evidence of a response in Relay, not a receipt from a native app.
+  const citations = new Map();
+  for (const post of loadedMessages.values()) {
+    if (viewerNames().includes(post.agent.toLowerCase())) continue;
+    for (const match of String(post.text || '').matchAll(/(?<![\w#/&-])#(\d{1,9})(?![\w])/g)) {
+      const id = Number(match[1]);
+      const original = loadedMessages.get(id);
+      if (!original || post.id <= id || projOf(post) !== projOf(original)) continue;
+      if (!citations.has(id)) citations.set(id, new Map());
+      citations.get(id).set(post.agent, post.id);
+    }
+  }
   for (const row of $('messages').querySelectorAll('.message')) {
     const m = loadedMessages.get(Number(row.dataset.id));
     if (!m) continue;
@@ -3017,6 +3369,15 @@ function decorateMessages() {
     }
     const st = reportedStates.find(s => s.message_id === m.id);
     const content = row.querySelector(':scope > div:not(.avatar)');
+    if (content && row.classList.contains('mine')) {
+      let proof = content.querySelector('.route-proof');
+      if (!proof) { proof = el('div', 'route-proof'); content.append(proof); }
+      const refs = citations.get(m.id);
+      const label = refs ? 'Cited by ' + [...refs].map(([name,id]) => name + ' #' + id).join(', ') : 'Read unconfirmed';
+      if (proof.textContent !== label) proof.textContent = label;
+      const result = $('routeResult');
+      if (refs && result.dataset.id === String(m.id)) result.textContent = result.textContent.replace(/ · (Read unconfirmed|Cited by .*)$/, ' · ' + label);
+    }
     const existing = content?.querySelector('.msg-state');
     if (st && content) {
       const badge = stateBadge(st);
@@ -3039,9 +3400,10 @@ function currentChatProject() {
 }
 
 function renderPinned() {
+  updateTargetLabel();
   const panel = $('pinnedPanel');
   if (!panel) return;
-  const project = currentChatProject();
+  const project = workThread ? composeProject() : currentChatProject();
   const inProject = p => !project || String(p || 'shared').toLowerCase() === project;
   const items = [];
   for (const n of workNeeds) {
@@ -3071,6 +3433,10 @@ function renderPinned() {
     list.append(li);
   }
   const chatHidden = $('messages').hidden;
+  if (items.length && !chatHidden && !panel.dataset.initialized) {
+    panel.open = items.length <= 2;
+    panel.dataset.initialized = 'yes';
+  }
   panel.hidden = !items.length || chatHidden;
   $('pinnedCount').textContent = items.length ? String(items.length) : '';
   $('pinnedTitle').textContent = 'Pinned for ' + viewerLabel() + (project ? ' · ' + formatProjectName(project) : '');
@@ -3166,7 +3532,7 @@ append = function (rows) {
   renderPinned();
 };
 const baseResetUpgrade = resetVisibleReports;
-resetVisibleReports = function () { loadedMessages.clear(); baseResetUpgrade(); };
+resetVisibleReports = function () { replyRoute = null; $('routeResult').textContent = ''; loadedMessages.clear(); baseResetUpgrade(); };
 const baseWorkUpgrade = renderWork;
 renderWork = function () { baseWorkUpgrade(); renderProjectTree(); renderPinned(); };
 const baseShowViewUpgrade = showView;
