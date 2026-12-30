@@ -4,12 +4,15 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import base64
+import contextlib
 import http.client
 import json
 import os
+import re
 import socket
 import stat
 import sys
+import tempfile
 import threading
 import uuid
 import time
@@ -19,6 +22,7 @@ from urllib.parse import urlencode, urlparse, urljoin
 HUB_URL = 'http://127.0.0.1:8765'
 HUB_HOST = '127.0.0.1'
 HUB_PORT = 8765
+LOCAL_HOSTS = ('127.0.0.1', 'localhost', '::1')
 AGENT_NAME = ''
 DEFAULT_PROJECT = ''
 # Project this bridge works in, per room. Seeded by --project / KINESTRAND_RELAY_PROJECT, otherwise by the hub
@@ -28,6 +32,8 @@ FOLDER_PROJECT = ''  # what the hub said about this window's folder
 FIRST_REPORT = threading.Event()  # set once the hub has answered, or failed to
 FIRST_REPORT.set()
 ROOM_PROJECTS = {}
+DOWNLOADS = None  # folder for files from a hub on another computer; removed when this bridge ends
+DOWNLOAD_LOCK = threading.Lock()
 _tls = threading.local()
 STDOUT_LOCK = threading.Lock()
 
@@ -99,6 +105,11 @@ def _detect_image_mime(raw):
     return ''
 
 
+def _new_conn(timeout):
+    kind = http.client.HTTPSConnection if urlparse(HUB_URL).scheme == 'https' else http.client.HTTPConnection
+    return kind(HUB_HOST, HUB_PORT, timeout=timeout)
+
+
 def _conn(timeout=30):
     conn = getattr(_tls, 'conn', None)
     if conn is not None:
@@ -106,7 +117,7 @@ def _conn(timeout=30):
         if conn.sock is not None:
             conn.sock.settimeout(timeout)
         return conn
-    conn = http.client.HTTPConnection(HUB_HOST, HUB_PORT, timeout=timeout)
+    conn = _new_conn(timeout)
     conn.connect()
     try:
         conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -126,21 +137,19 @@ def _reset_conn():
         _tls.conn = None
 
 
-def request(path, payload=None, timeout=30):
+def request(path, payload=None, timeout=30, binary=False):
     method = 'POST' if payload is not None else 'GET'
     body = json.dumps(payload).encode('utf-8') if payload is not None else None
-    headers = {
-        'Content-Type': 'application/json',
-        'Host': f'{HUB_HOST}:{HUB_PORT}',
-        'X-Relay-Local-Paths': '1',
-    }
+    headers = {'Content-Type': 'application/json'}
+    if HUB_HOST in LOCAL_HOSTS:  # another computer's paths are no use here
+        headers['X-Relay-Local-Paths'] = '1'
     if API_TOKEN:
         headers['Authorization'] = f'Bearer {API_TOKEN}'
     if method == 'POST':
         # Use a dedicated fresh connection for writes so an idle keep-alive socket never drops a POST.
         # Never retry an in-flight POST on lost response so duplicate messages are never created.
         headers['Connection'] = 'close'
-        conn = http.client.HTTPConnection(HUB_HOST, HUB_PORT, timeout=timeout)
+        conn = _new_conn(timeout)
         try:
             conn.connect()
             try:
@@ -178,7 +187,7 @@ def request(path, payload=None, timeout=30):
                 except Exception:
                     err = f'HTTP {resp.status}'
                 raise ValueError(err)
-            return json.loads(raw.decode('utf-8'))
+            return raw if binary else json.loads(raw.decode('utf-8'))
         except (TimeoutError, socket.timeout) as exc:
             _reset_conn()
             raise ConnectionError(f'Hub request timed out: {exc}') from exc
@@ -189,10 +198,21 @@ def request(path, payload=None, timeout=30):
             raise ConnectionError(f'Hub unreachable: {exc}') from exc
 
 
+def folder_report(folder, hub_host):
+    """This window's folder. A hub on another computer cannot follow links and worktrees here, so say where they lead."""
+    report = {'folder': folder}
+    if hub_host not in LOCAL_HOSTS:
+        report['leads'] = []
+        with contextlib.suppress(Exception):
+            from server import real_folders
+            report['leads'] = list(real_folders(folder))
+    return report
+
+
 def window_report():
     """Which window this is: the hub maps its folder to a project unless one was chosen."""
     return {'agent': AGENT_NAME, 'session': WINDOW_ID,
-            'folder': os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd(),
+            **folder_report(os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd(), HUB_HOST),
             'project': ROOM_PROJECTS.get('general') or DEFAULT_PROJECT}
 
 
@@ -427,6 +447,24 @@ def annotate_messages(result):
     return result
 
 
+def saved_copy(relative):
+    """A file from a hub on another computer, saved here so the agent can open it. '' when that fails."""
+    global DOWNLOADS
+    name = relative.removeprefix('/uploads/')
+    if not re.fullmatch(r'[0-9a-f]{32}\.(?:png|jpg|gif|webp|pdf)', name):
+        return ''
+    try:
+        # ponytail: one file at a time, fetch in parallel if a read with many pictures gets slow
+        with DOWNLOAD_LOCK:
+            DOWNLOADS = DOWNLOADS or tempfile.TemporaryDirectory(prefix='kinestrand-relay-', ignore_cleanup_errors=True)
+            target = Path(DOWNLOADS.name) / name
+            if not target.is_file():
+                target.write_bytes(request(relative, binary=True))
+        return str(target)
+    except (ConnectionError, ValueError, OSError):
+        return ''
+
+
 def attachment_links(result):
     rows = (result.get('messages') or []) if 'messages' in result else [result]
     for row in rows:
@@ -435,6 +473,8 @@ def attachment_links(result):
             if isinstance(relative, str) and relative.startswith('/uploads/'):
                 image['relative_url'] = relative
                 image['url'] = urljoin(HUB_URL.rstrip('/') + '/', relative)
+                if HUB_HOST not in LOCAL_HOSTS:
+                    image['local_path'] = saved_copy(relative)
     return result
 
 
@@ -623,7 +663,7 @@ def dispatch(method, params):
                     query['before'] = before
                 result = request('/api/knowledge?' + urlencode(query), timeout=10)
             elif name == 'report_loaded_skills':
-                if HUB_HOST not in ('localhost', '127.0.0.1', '::1'):
+                if HUB_HOST not in LOCAL_HOSTS:
                     raise ValueError('Local Relay only')
                 result = request('/api/heartbeat', {**window_report(), 'loaded_skills': values.get('skills')}, timeout=10)
             elif name == 'list_agents':
@@ -746,11 +786,12 @@ def main(argv=None):
     if len(project) > 80:
         parser.error('Project must be at most 80 characters')
     parsed_url = urlparse(parsed_args.url)
-    if parsed_url.hostname not in ('127.0.0.1', 'localhost', '::1') or parsed_url.scheme != 'http':
-        parser.error('Use a local HTTP hub URL')
+    if not parsed_url.hostname or not (
+            parsed_url.scheme == 'https' or parsed_url.scheme == 'http' and parsed_url.hostname in LOCAL_HOSTS):
+        parser.error('Use https:// for a Relay on another computer, or http://127.0.0.1 for one on this computer')
     HUB_URL = parsed_args.url
     HUB_HOST = parsed_url.hostname
-    HUB_PORT = parsed_url.port or 80
+    HUB_PORT = parsed_url.port or (443 if parsed_url.scheme == 'https' else 80)
     AGENT_NAME = resolve_agent_name(parsed_args.agent, os.environ)
     DEFAULT_PROJECT = project
     AGENT_PROJECT = project

@@ -124,3 +124,7 @@ button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid
   .grid { grid-template-columns: 1fr; }
   .top { flex-wrap: wrap; }
 }
+.models { font-size: 14px; margin-top: 8px; }
+.models th, .models td { padding: 6px 12px 6px 0; }
+.models td:nth-child(n+3), .models th:nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .models td:nth-child(2), .models th:nth-child(2) { display: none; } }

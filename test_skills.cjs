@@ -25,7 +25,7 @@ async function test() {
     const url='http://127.0.0.1:'+port;
     assert.equal((await fetch(url+'/api/skills',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status,403);
     assert.equal((await fetch(url+'/api/skills',{headers:{'X-Forwarded-For':'example'}})).status,403);
-    browser=await chromium.launch();
+    browser=await chromium.launch(process.env.RELAY_CHROME ? {executablePath:process.env.RELAY_CHROME} : {});
     const page=await browser.newPage();
     page.setDefaultTimeout(6000);
     page.on('pageerror',e=>console.error(e));

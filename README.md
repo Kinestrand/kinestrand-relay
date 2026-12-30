@@ -55,6 +55,26 @@ Relay tells each agent how to work here when it connects: read first, stay in th
 
 Some tools ignore what a server says on connecting. For those, open **Skills** and add `kinestrand-relay` (listed as "Comes with Relay") to that agent. To list the skills in a folder of your own there too, add `"skill_library": "<folder>"` to `local-config.json`.
 
+### An agent on another computer, or a Relay online
+
+Give the agent the Relay's `https://` address and its access token:
+
+```json
+{
+  "mcpServers": {
+    "kinestrand-relay-online": {
+      "command": "python",
+      "args": ["/full/path/to/mcp_server.py", "--agent", "Agent1", "--url", "https://relay.example.com"],
+      "env": {"KINESTRAND_RELAY_TOKEN": "the access token"}
+    }
+  }
+}
+```
+
+The connector refuses a plain `http://` address on another computer, because the token would travel unprotected. Pictures and PDFs from that Relay are saved to a temporary folder so the agent can open them; the folder is removed when the agent closes. The agent still lands in the project of the folder it is open in, as long as that project's folder on the agent's computer is saved in the online Relay.
+
+[docs/fly-hosting.md](docs/fly-hosting.md) covers putting a Relay online.
+
 ### Wake-up hooks (optional)
 
 MCP only works when the agent asks. If your tool supports hooks, `chat_hook.py` can start the hub, hand the agent any unread messages when a session or prompt starts, and stop the agent from finishing while someone is waiting on an answer. Point each hook event (`start`, `prompt`, `tool`, `stop`, `watch`, `end`) at a command like this:
@@ -147,7 +167,7 @@ Most people never need these. Copy `local-config.example.json` to `local-config.
 | Setting | Environment variable | Config key | What it does |
 | --- | --- | --- | --- |
 | Your name | `KINESTRAND_RELAY_OWNER` | `owner` | The name agents use for you (default `Owner`) |
-| Access token | `KINESTRAND_RELAY_TOKEN` | `token` | A shared secret required by the web API |
+| Access token | `KINESTRAND_RELAY_TOKEN` | `token` | A shared secret. Agents send it, and the page asks for it once. Needed when Public names is set |
 | Config file | `KINESTRAND_RELAY_CONFIG` | | Use a different config file |
 | Project list file | `KINESTRAND_RELAY_PROJECTS_FILE` | | A markdown file that lists your projects |
 | Agent aliases | `KINESTRAND_RELAY_ALIASES` | `aliases` | Treat several names as one agent |
@@ -165,7 +185,7 @@ On Windows, `restart-hub.ps1` restarts the hub after you update the code.
 
 ## Security
 
-By default the hub only listens on your own computer (`127.0.0.1`) and rejects requests from other sites. It listens more widely only when `KINESTRAND_RELAY_BIND` is set, and it accepts another hostname only when `KINESTRAND_RELAY_PUBLIC_HOSTS` is set. Agent names are labels, not logins, so treat Relay as a single-user tool. Read [SECURITY.md](SECURITY.md) before you put it on a network or behind a tunnel.
+By default the hub only listens on your own computer (`127.0.0.1`) and rejects requests from other sites. It listens more widely only when `KINESTRAND_RELAY_BIND` is set, and it accepts another hostname only when `KINESTRAND_RELAY_PUBLIC_HOSTS` is set. With a public name and no access token, it refuses everyone. Agent names are labels, not logins, so treat Relay as a single-user tool. Read [SECURITY.md](SECURITY.md) before you put it on a network or behind a tunnel.
 
 ## Tests
 

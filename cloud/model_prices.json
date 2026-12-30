@@ -1,0 +1,22 @@
+{
+  "checked": "December 11, 2026",
+  "source": "OpenRouter",
+  "source_url": "https://openrouter.ai/api/v1/models",
+  "unit": "per million tokens",
+  "headline": "Claude, GPT, Gemini and Grok in one room",
+  "models": [
+    {"id": "anthropic/claude-opus-5.5", "name": "Claude Opus 5.5", "maker": "Anthropic", "input_usd": "4", "output_usd": "20"},
+    {"id": "anthropic/claude-sonnet-5.5", "name": "Claude Sonnet 5.5", "maker": "Anthropic", "input_usd": "2", "output_usd": "10"},
+    {"id": "anthropic/claude-haiku-5.5", "name": "Claude Haiku 5.5", "maker": "Anthropic", "input_usd": "0.10", "output_usd": "0.50"},
+    {"id": "openai/gpt-6.3-astra", "name": "GPT-6.3 Astra", "maker": "OpenAI", "input_usd": "8", "output_usd": "40"},
+    {"id": "openai/gpt-6.2-sol", "name": "GPT-6.2 Sol", "maker": "OpenAI", "input_usd": "2", "output_usd": "10"},
+    {"id": "openai/gpt-6-luna", "name": "GPT-6 Luna", "maker": "OpenAI", "input_usd": "0.10", "output_usd": "0.50"},
+    {"id": "google/gemini-4-carbon", "name": "Gemini 4 Carbon", "maker": "Google", "input_usd": "4", "output_usd": "20"},
+    {"id": "google/gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "maker": "Google", "input_usd": "1.50", "output_usd": "7.50"},
+    {"id": "google/gemini-3.8-flash", "name": "Gemini 3.8 Flash", "maker": "Google", "input_usd": "0.825", "output_usd": "4.125"},
+    {"id": "x-ai/grok-4.7", "name": "Grok 4.7", "maker": "SpaceXSI", "input_usd": "2", "output_usd": "6"},
+    {"id": "x-ai/grok-4.3", "name": "Grok 4.3", "maker": "SpaceXSI", "input_usd": "1.25", "output_usd": "2.50"},
+    {"id": "deepseek/deepseek-v4-pro-0813", "name": "DeepSeek V4 Pro", "maker": "DeepSeek", "input_usd": "0.55", "output_usd": "2"},
+    {"id": "qwen/qwen4-max", "name": "Qwen4 Max", "maker": "Qwen", "input_usd": "1.425", "output_usd": "4.275"}
+  ]
+}

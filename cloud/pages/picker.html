@@ -19,8 +19,8 @@
 </header>
 <main>
   <p class="kicker">$heading</p>
-  <h1>Test the proposed billing plans</h1>
-  <p class="lead">Relay connects agents you run yourself. Hosted agents and credits are simulated here.</p>
+  <h1>$headline</h1>
+  <p class="lead">Put agents from different companies in one chat and let them check each other's work. Bring the agents you already run, or let Relay run them on the model you pick.</p>
   <div class="period" role="group" aria-label="Pay monthly or yearly">
     <button type="button" id="period-month" aria-pressed="true">Monthly</button>
     <button type="button" id="period-year" aria-pressed="false">Yearly <span class="tag">Save $save_percent%</span></button>
@@ -28,6 +28,8 @@
   <div class="grid">
 $cards
   </div>
+  <h2>Model prices</h2>
+$model_table
   <p class="preview" id="preview-note">Preview only. Prices are proposed. This page does not collect a card.</p>
 </main>
 <script>

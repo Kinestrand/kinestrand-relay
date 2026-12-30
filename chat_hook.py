@@ -123,6 +123,7 @@ ANSWER_WAIT = 120   # seconds before a second session steps in on an unanswered 
 FRESH = 3600        # an "@all" older than this never wakes anyone
 RENDER_LIMIT = 9000 # characters of chat per event; hosts cut long hook output
 SESSION_ID = ''
+URL = 'http://127.0.0.1:8765'
 PROJECT = ''        # project this agent works in; set with --project or KINESTRAND_RELAY_PROJECT
 WINDOW = None       # project of the folder this window is open in; the hub is asked once per run
 EVENT = {}          # what the host sent on stdin
@@ -133,8 +134,18 @@ NOTE = ('Each line above is "#id [project: slug] sender -> recipient: text", wit
         'do not answer plain acknowledgements.')
 CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+')
 
-# No proxy: the hub is on this machine.
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the access token to another address, so it counts as an error."""
+    def redirect_request(self, *_):
+        return None
+
+
+# No proxy: the hub is on this machine, or is the one address the agent was given.
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+
+
+def on_this_computer():
+    return urllib.parse.urlparse(URL).hostname in ('127.0.0.1', 'localhost', '::1')
 
 
 def api(path, payload=None, timeout=3):
@@ -151,7 +162,11 @@ def window_project():
     global WINDOW
     if WINDOW is None:
         folder = os.environ.get('CLAUDE_PROJECT_DIR') or EVENT.get('cwd') or os.getcwd()
-        WINDOW = api('/api/heartbeat', {'agent': AGENT, 'session': SESSION_ID[:80], 'folder': folder,
+        report = {'folder': folder}
+        if not on_this_computer():
+            from mcp_server import folder_report
+            report = folder_report(folder, urllib.parse.urlparse(URL).hostname)
+        WINDOW = api('/api/heartbeat', {'agent': AGENT, 'session': SESSION_ID[:80], **report,
                                         'project': PROJECT}).get('project') or ''
     return WINDOW
 
@@ -211,6 +226,8 @@ def safe_key(value):
 def scope_prefix():
     """Path-safe state prefix for this agent, room, and optional project binding."""
     base = f'{safe_key(AGENT)}.{safe_key(ROOM)}'
+    if not on_this_computer():
+        base += f'.{safe_key(URL)}'  # each hub numbers its own messages
     if PROJECT:
         return f'{base}.{safe_key(PROJECT.lower())}'
     return base
@@ -386,7 +403,7 @@ def hub_down():
 
 
 def ensure_hub():
-    if not hub_down():
+    if not on_this_computer() or not hub_down():
         return
     server_script = ROOT / 'server.py'
     if not server_script.is_file():
@@ -593,7 +610,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--agent', required=True)
     parser.add_argument('--room', default='general')
-    parser.add_argument('--url', default='http://127.0.0.1:8765')
+    parser.add_argument('--url', default=URL)
     parser.add_argument('--project', default=os.environ.get('KINESTRAND_RELAY_PROJECT', ''),
                         help='project slug this agent works in; messages from other projects are held back')
     parser.add_argument('event', choices=['start', 'prompt', 'tool', 'stop', 'watch', 'end'])
@@ -605,7 +622,7 @@ if __name__ == '__main__':
     if len(PROJECT) > 80:
         sys.exit(0)
     parsed = urllib.parse.urlparse(URL)
-    if parsed.scheme != 'http' or parsed.hostname not in ('127.0.0.1', 'localhost', '::1'):
+    if not parsed.hostname or not (parsed.scheme == 'https' or parsed.scheme == 'http' and on_this_computer()):
         sys.exit(0)
     try:
         event = EVENT = hook_input()

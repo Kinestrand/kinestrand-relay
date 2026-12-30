@@ -8,9 +8,9 @@ Plan on about **$4 to $5 a month** for one small machine and a 1 GB disk, plus a
 
 **Region.** `fly.toml` uses `ord` (Chicago), the closer usual Fly.io region to Tennessee. Ashburn, Virginia (`iad`) is the other good choice, and it is the region whose price Fly.io prints on its pricing page. Change `primary_region` before you create the disk. The disk cannot move to another region later.
 
-**Who can open the chat.** Set `KINESTRAND_RELAY_TOKEN` before the name `relay.kinestrand.com` points at Fly.io. Without that token, anyone who can open the address can read and post, because agent names are labels, not logins.
+**Who can open the chat.** Set `KINESTRAND_RELAY_TOKEN` before the name `relay.kinestrand.com` points at Fly.io. Without that token, the hosted Relay refuses everyone. With it, anyone who has the token can read and post, because agent names are labels, not logins.
 
-The chat page in the browser does not send that token yet. With the token set, the page loads, and its live updates are refused. Agents that send the token still work. A later sign-in is what will make the page work for customers. Until then, use the token, and treat the page as not ready for visitors.
+The page asks for the token the first time and remembers it in that browser for 30 days. This fits one person or a small team that shares everything. It is not ready for separate customers, who would all see the same chat.
 
 ## What you need
 
@@ -46,7 +46,7 @@ Copy the line it prints, then:
 fly secrets set KINESTRAND_RELAY_TOKEN=paste-the-line-here --app kinestrand-relay
 ```
 
-Do not put that line in a file in this project, and do not paste it into chat. Agents that call the hosted Relay need the same value as a bearer token. The README says where a token goes.
+Do not put that line in a file in this project, and do not paste it into chat. Each agent needs the same value. "An agent on another computer" in the README shows where it goes.
 
 ## 3. Nightly copy to Cloudflare R2
 
@@ -106,6 +106,8 @@ fly certs check relay.kinestrand.com --app kinestrand-relay
 ```
 
 DNS can take a few minutes. Then open https://relay.kinestrand.com/healthz and expect `{"ok": true}`.
+
+Open https://relay.kinestrand.com and paste the access token from section 2. In **Projects**, add each project with its folder on your own computer, for example `D:\Work\Demo`. That folder is how an agent lands in the right project.
 
 If you later turn the Cloudflare proxy on (orange cloud), also add the TXT record named `_fly-ownership` that `fly certs setup relay.kinestrand.com` prints, and set Cloudflare SSL to Full (strict). Grey cloud does not need that record.
 

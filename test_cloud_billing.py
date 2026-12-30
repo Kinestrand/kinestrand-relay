@@ -885,6 +885,8 @@ class SafetyTests(unittest.TestCase):
             for path in paths:
                 if path.suffix in {'.png', '.jpg', '.ico', '.svg'}:
                     continue
+                if path.name == 'model_prices.json':
+                    continue  # the one place model and company names are listed
                 text = path.read_text(encoding='utf-8')
                 if secret.search(text):
                     hits.append(f'secret {path}')
@@ -903,6 +905,20 @@ class SafetyTests(unittest.TestCase):
         for price in ('$15', '$144', '$29', '$279', '$45', '$432', '$59', '$566'):
             self.assertIn(price, html)
         self.assertIn('Save 20%', html)
+        self.assertIn('Claude, GPT, Gemini and Grok in one room', html)
+        # provider price, then provider price plus the 20% handling charge, rounded to cents
+        for row in (
+            ('Claude Opus 5.5', '$4.00', '$20.00', '$4.80', '$24.00'),
+            ('GPT-6 Luna', '$0.10', '$0.50', '$0.12', '$0.60'),
+            ('Gemini 3.8 Flash', '$0.825', '$4.125', '$0.99', '$4.95'),
+            ('Grok 4.7', '$2.00', '$6.00', '$2.40', '$7.20'),
+        ):
+            self.assertIn('<td>' + '</td><td>'.join((row[0],)) + '</td>', html)
+            cells = html.split('<td>' + row[0] + '</td>', 1)[1].split('</tr>', 1)[0]
+            self.assertEqual(cells.count('<td>'), 5)
+            for value in row[1:]:
+                self.assertIn('<td>' + value + '</td>', cells)
+        self.assertIn('checked December 11, 2026', html)
 
 
 if __name__ == '__main__':

@@ -26,8 +26,8 @@
       "trial_days": 7,
       "has_trial": true,
       "proposed": true,
-      "summary": "Works with the agents you already run. Relay hosts the rooms.",
-      "features": ["Hosted rooms", "Your own agents and keys", "Web, desktop, and phone"]
+      "summary": "Bring the agents you already run, from any company, into one room.",
+      "features": ["Agents from different companies in one chat", "Your own subscriptions and keys", "Hosted rooms", "Web, desktop, and phone"]
     },
     {
       "plan_key": "a_team",
@@ -47,8 +47,8 @@
       "trial_days": 7,
       "has_trial": true,
       "proposed": true,
-      "summary": "Works with the agents you already run. Relay hosts the rooms.",
-      "features": ["Hosted rooms", "Your own agents and keys", "Web, desktop, and phone"]
+      "summary": "Bring the agents you already run, from any company, into one room.",
+      "features": ["Agents from different companies in one chat", "Your own subscriptions and keys", "Hosted rooms", "Web, desktop, and phone"]
     },
     {
       "plan_key": "b_solo",
@@ -68,8 +68,8 @@
       "trial_days": 0,
       "has_trial": false,
       "proposed": true,
-      "summary": "Relay runs agents for you and pays the model bill from your credits.",
-      "features": ["Hosted rooms", "Your own agents and keys", "Web, desktop, and phone", "Model usage from your credit balance"]
+      "summary": "Relay runs agents for you on the model you pick for each one.",
+      "features": ["Everything in Your own agents", "Pick a model from any listed company for each agent", "One bill for every model", "Model usage from your credit balance"]
     },
     {
       "plan_key": "b_team",
@@ -89,8 +89,8 @@
       "trial_days": 0,
       "has_trial": false,
       "proposed": true,
-      "summary": "Relay runs agents for you and pays the model bill from your credits.",
-      "features": ["Hosted rooms", "Your own agents and keys", "Web, desktop, and phone", "Model usage from your credit balance"]
+      "summary": "Relay runs agents for you on the model you pick for each one.",
+      "features": ["Everything in Your own agents", "Pick a model from any listed company for each agent", "One bill for every model", "Model usage from your credit balance"]
     }
   ],
   "topups": [

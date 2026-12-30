@@ -244,10 +244,13 @@ dialog::backdrop{background:var(--backdrop)}
 .add-work{display:none;float:right;font-size:calc(11px*var(--ts));padding:0 7px;opacity:0}
 #messages.can-add .add-work{display:inline-block}
 .message:hover .add-work,.add-work:focus-visible{opacity:1}
-#workEdit{width:min(440px,92vw);background:var(--panel);color:var(--text);border:1px solid var(--line);padding:16px}
-#workEdit h2{margin:0 0 4px;font:600 calc(15px*var(--ts)) var(--fd)}
-#workEdit label{display:block;margin-top:8px}
-#workEdit .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+#workEdit,#signIn{width:min(440px,92vw);background:var(--panel);color:var(--text);border:1px solid var(--line);padding:16px}
+#workEdit h2,#signIn h2{margin:0 0 4px;font:600 calc(15px*var(--ts)) var(--fd)}
+#signIn input{width:100%;box-sizing:border-box}
+#setTitle{margin-right:auto}
+#signOut{margin-right:8px}
+#workEdit label,#signIn label{display:block;margin-top:8px}
+#workEdit .dialog-actions,#signIn .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 #knowledgePanel{overflow-wrap:anywhere}
 #knowledgeHeading{cursor:pointer}
 #knowledgeProjectLabel{margin-left:6px;font-weight:400;text-transform:none;letter-spacing:0;min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -677,8 +680,18 @@ aside h1 span{display:inline}
   <div id="skillStatus" role="status"></div>
 </dialog>
 
+<dialog id="signIn" aria-labelledby="signInTitle">
+  <form id="signInForm">
+    <h2 id="signInTitle">Sign in to Relay</h2>
+    <label for="accessToken" title="The KINESTRAND_RELAY_TOKEN value set where this Relay runs">Access token</label>
+    <input id="accessToken" type="password" autocomplete="current-password" required>
+    <p id="signInStatus" role="alert"></p>
+    <div class="dialog-actions"><button type="submit">Sign in</button></div>
+  </form>
+</dialog>
+
 <dialog id="settings" aria-labelledby="setTitle">
-  <div class="set-head"><h2 id="setTitle">Settings</h2><button type="button" id="setClose">Close</button></div>
+  <div class="set-head"><h2 id="setTitle">Settings</h2><button type="button" id="signOut" hidden>Sign out</button><button type="button" id="setClose">Close</button></div>
   <div class="set-body">
     <label for="identity">Your name</label>
     <input id="identity" type="text" maxlength="80" value="">
@@ -705,6 +718,26 @@ function updateRoomMenu() {
 }
 updateRoomMenu();
 phoneLayout.addEventListener('change', updateRoomMenu);
+
+// A Relay with an access token answers 401 until this page signs in. After that its cookie goes with every request.
+const plainFetch = window.fetch.bind(window);
+window.fetch = async (...args) => {
+  const response = await plainFetch(...args);
+  if (response.status === 401 && !$('signIn').open) $('signIn').showModal();
+  return response;
+};
+$('signIn').addEventListener('cancel', event => event.preventDefault());
+$('signInForm').onsubmit = async event => {
+  event.preventDefault();
+  $('signInStatus').textContent = '';
+  try {
+    await postJSON('/api/login', {token: $('accessToken').value});
+    $('accessToken').value = '';
+    if (projectsList.length && ($('text').value.trim() || pendingImages.length)) $('signIn').close();  // keep what was being typed
+    else location.reload();
+  } catch (err) { $('signInStatus').textContent = err.message; }
+};
+$('signOut').onclick = async () => { await postJSON('/api/login', {token: ''}); location.reload(); };
 let workSavedTimer;
 let room = 'general', cursor = 0, stream = null, reconnectTimer = null, reconnectDelay = 300;
 let knownAgents = [], projectsList = [], activeProject = {slug: 'shared', name: 'Shared / General', paths: ''};
@@ -1544,6 +1577,7 @@ async function refreshReveal() {
     const cfg = await (await fetch('/api/config')).json();
     canReveal = cfg.reveal === true;
     $('openSkills').hidden = !cfg.skills;
+    $('signOut').hidden = !cfg.signed_in;
   } catch {
     canReveal = false;
   }

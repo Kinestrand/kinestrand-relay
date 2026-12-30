@@ -24,7 +24,8 @@ import urllib.parse
 import urllib.request
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from itertools import chain
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent
@@ -107,6 +108,7 @@ def load_token():
 OWNER_LABEL = load_owner()
 OWNER_NAME = OWNER_LABEL.lower()
 API_TOKEN = load_token()
+PAGE_COOKIE = 'kinestrand_relay'
 ALIASES = load_aliases()
 
 
@@ -855,28 +857,43 @@ def main_checkout(path):
     return None
 
 
-def folder_project(db, folder):
-    """The project whose saved folder holds this one, or ''. A git worktree counts as its main folder."""
-    if cloud_mode() or not isinstance(folder, str) or not 0 < len(folder) <= 1000 or '\x00' in folder:
+def pure_folder(folder):
+    """A full folder path from any computer, or None. A hub on Linux has to read Windows folders too."""
+    if not isinstance(folder, str) or not 0 < len(folder) <= 1000 or '\x00' in folder or folder[:2] in ('\\\\', '//'):
+        return None
+    path = (PureWindowsPath if re.match(r'[A-Za-z]:[\\/]', folder) else PurePosixPath)(folder)
+    return path if path.is_absolute() else None
+
+
+def real_folders(folder):
+    """Where a folder leads: its link target, then the main folder of its git worktree. Only its own computer can say."""
+    path = Path(folder)
+    if path.is_absolute():
+        with contextlib.suppress(OSError, ValueError):
+            yield str(path.resolve())
+            main = main_checkout(path)
+            if main:
+                yield str(main)
+
+
+def folder_project(db, folder, leads=None):
+    """The project whose saved folder holds this one, or ''. A git worktree counts as its main folder.
+
+    leads is real_folders() worked out by an agent on another computer.
+    """
+    if cloud_mode() or pure_folder(folder) is None:
         return ''
-    if folder[:2] in ('\\\\', '//') or not Path(folder).is_absolute():
-        return ''
-    saved = [(Path(f), r['slug']) for r in db.execute('SELECT slug, paths FROM projects')
+    saved = [(pure_folder(f), r['slug']) for r in db.execute('SELECT slug, paths FROM projects')
              for f in project_folders(r['paths'] or '')]
     extra = load_config().get('folders')  # {"D:\\Copy": "slug"} for folders the project list does not name
     if isinstance(extra, dict):
-        saved += [(Path(f), merged_slug(db, slug)) for f, slug in extra.items() if isinstance(slug, str)]
-
-    def holder(path):
-        return max(((len(f.parts), slug) for f, slug in saved if path.is_relative_to(f)), default=(0, ''))[1]
-
-    path = Path(folder)
-    found = holder(path)
-    with contextlib.suppress(OSError, ValueError):
-        found = found or holder(path.resolve())
-        main = None if found else main_checkout(path)
-        found = found or (holder(main) if main else '')
-    return found
+        saved += [(pure_folder(f), merged_slug(db, slug)) for f, slug in extra.items() if isinstance(slug, str)]
+    leads = leads[:4] if isinstance(leads, list) else real_folders(folder)
+    for path in map(pure_folder, chain([folder], leads)):
+        held = [(len(f.parts), slug) for f, slug in saved if path and type(f) is type(path) and path.is_relative_to(f)]
+        if held:
+            return max(held)[1]
+    return ''
 
 
 def report_window(db, agent, data):
@@ -890,7 +907,7 @@ def report_window(db, agent, data):
     if chosen and not project_exists(db, chosen):
         chosen = ''
     key, now = (agent.lower(), session), time.time()
-    folder = '' if chosen else folder_project(db, data.get('folder'))
+    folder = '' if chosen else folder_project(db, data.get('folder'), data.get('leads'))
     with WINDOWS_LOCK:
         for old in [k for k, w in WINDOWS.items() if now - w[1] >= WINDOW_SECONDS]:
             del WINDOWS[old]
@@ -1443,7 +1460,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self, data, status=200, close=False):
+    def reply(self, data, status=200, close=False, cookie=''):
         body = json.dumps(data).encode('utf-8')
         if close:
             self.close_connection = True
@@ -1452,6 +1469,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Cache-Control', 'no-store')
+        if cookie:
+            self.send_header('Set-Cookie', cookie)
         if close:
             self.send_header('Connection', 'close')
         self.end_headers()
@@ -1479,15 +1498,36 @@ class Handler(BaseHTTPRequestHandler):
             f'https://{name}', f'http://{name}', f'https://{name}:443', f'http://{name}:80',
         } for name in names)
 
+    def signed_in(self):
+        """The page signed in with the access token and holds the cookie it was given."""
+        cookies = dict(part.strip().partition('=')[::2] for part in self.headers.get('Cookie', '').split(';'))
+        return bool(API_TOKEN) and hmac.compare_digest(cookies.get(PAGE_COOKIE, '').encode(), page_session().encode())
+
+    def sign_in(self, token):
+        """Trade the access token for a cookie, so pictures and live updates carry it too. An empty token signs out."""
+        if not isinstance(token, str):
+            raise ValueError('Access token required')
+        token = token.strip()
+        if token and not API_TOKEN:
+            return self.reply({'error': 'This Relay has no access token yet. Set KINESTRAND_RELAY_TOKEN where it runs.'}, 403)
+        if token and not hmac.compare_digest(token.encode(), API_TOKEN.encode()):
+            return self.reply({'error': 'That access token is not right.'}, 403)
+        value, age = (page_session(), 30 * 86400) if token else ('', 0)
+        local = split_host_header(self.headers.get('Host', ''))[0] in ('127.0.0.1', 'localhost', '[::1]')
+        return self.reply({'ok': True}, cookie=f'{PAGE_COOKIE}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict'
+                          + ('' if local else '; Secure'))
+
     def authorized(self, query=None):
         if not API_TOKEN:
+            return not public_host_names()  # a hub with a public name is never open to everyone
+        if self.signed_in():
             return True
         auth = self.headers.get('Authorization', '')
-        if auth.startswith('Bearer ') and hmac.compare_digest(auth[7:].strip(), API_TOKEN):
+        if auth.startswith('Bearer ') and hmac.compare_digest(auth[7:].strip().encode(), API_TOKEN.encode()):
             return True
         if query:
             token = query.get('token', [''])[0]
-            if token and hmac.compare_digest(token, API_TOKEN):
+            if token and hmac.compare_digest(token.encode(), API_TOKEN.encode()):
                 return True
         return False
 
@@ -1576,8 +1616,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({
                     'name': 'Kinestrand Relay',
                     'owner': OWNER_LABEL,
-                    'reveal': not cloud_mode(),
+                    'reveal': not hosted(),
                     'skills': self.local_skills(),
+                    'signed_in': self.signed_in(),
                 })
             elif url.path.startswith('/uploads/'):
                 ident = url.path.removeprefix('/uploads/')
@@ -1765,10 +1806,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({'error': 'Local requests only'}, 403, close=True)
         if cloud_dispatch(self, 'POST'):
             return
-        if not self.authorized():
-            return self.reply({'error': 'Unauthorized'}, 401, close=True)
         path = urlparse(self.path).path
+        if path != '/api/login' and not self.authorized():
+            return self.reply({'error': 'Unauthorized'}, 401, close=True)
         valid_paths = {
+            '/api/login',
             '/api/uploads', '/api/knowledge', '/api/work',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
             '/api/projects/merge', '/api/projects/rename', '/api/projects/reveal',
@@ -1791,6 +1833,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('JSON object required')
 
             include_local = self.wants_local_paths()
+            if path == '/api/login':
+                return self.sign_in(data.get('token'))
             if path == '/api/skills':
                 return self.skill_request(data)
             if path == '/api/uploads':
@@ -1801,7 +1845,7 @@ class Handler(BaseHTTPRequestHandler):
 
             if path == '/api/projects/reveal':
                 # A hosted hub must never open a folder, even for a local-looking request.
-                if cloud_mode():
+                if hosted():
                     return self.reply({'error': 'Not found'}, 404)
                 if any(key in data for key in ('path', 'paths', 'folder')):
                     raise ValueError('Reveal opens a saved project folder')
@@ -2251,6 +2295,16 @@ def public_host_names():
     return tuple(names)
 
 
+def hosted():
+    """This hub answers on a public name, so it is not on the owner's own computer."""
+    return cloud_mode() or bool(public_host_names())
+
+
+def page_session():
+    """What the page's cookie holds. It is made from the access token, so a new token signs every page out."""
+    return hmac.new(API_TOKEN.encode(), b'kinestrand-relay-page', 'sha256').hexdigest()
+
+
 def split_host_header(value):
     value = (value or '').strip().lower()
     if value.startswith('['):
@@ -2312,6 +2366,8 @@ def start_offsite_backup():
 
 
 def main():
+    if public_host_names() and 0 < len(API_TOKEN) < 16:
+        raise SystemExit('KINESTRAND_RELAY_TOKEN is too short to guard a Relay with a public name. Use at least 16 characters.')
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=None)
     args = parser.parse_args()

@@ -1,12 +1,15 @@
 # Copyright (C) 2026 Kinestrand LLC. Licensed under the GNU AGPL v3.0 with the Commons Clause License Condition v1.0. See LICENSE.
 # SPDX-License-Identifier: LicenseRef-AGPL-3.0-with-Commons-Clause
 """Demo billing pages. Buttons do not start a charge."""
+import json
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from string import Template
 
-from cloud.plans import format_cents, load_plans
+from cloud.plans import PlansError, format_cents, load_plans
 
 PAGES = Path(__file__).resolve().parent / 'pages'
+MODEL_PRICES_PATH = Path(__file__).resolve().parent / 'model_prices.json'
 
 _FAMILIES = ('agents', 'credits')
 
@@ -15,13 +18,77 @@ def render_picker(*, demo=False):
     if not demo:
         return read_page('availability.html')
     catalog = load_plans()
+    prices = load_model_prices()
     chrome = (PAGES / 'picker.html').read_text(encoding='utf-8')
     return Template(chrome).substitute(
         demo_script=read_page('demo.js'),
         heading='Local payment simulation',
+        headline=_esc(prices['headline']),
         save_percent=str(catalog['yearly_discount_percent']),
         cards=''.join(_card(catalog, family) for family in _FAMILIES),
+        model_table=_model_table(prices, catalog['credit_handling_percent']),
     )
+
+
+def load_model_prices(path=MODEL_PRICES_PATH):
+    """Model list prices in USD per million tokens, as checked on the date in the file."""
+    try:
+        raw = json.loads(Path(path).read_text(encoding='utf-8'))
+        for key in ('checked', 'source', 'unit', 'headline'):
+            if not isinstance(raw[key], str) or not raw[key].strip():
+                raise PlansError(f'model prices need {key}')
+        models = raw['models']
+        if not isinstance(models, list) or not models:
+            raise PlansError('model prices need at least one model')
+        for model in models:
+            for key in ('name', 'maker'):
+                if not isinstance(model[key], str) or not model[key].strip():
+                    raise PlansError(f'model price row needs {key}')
+            for key in ('input_usd', 'output_usd'):
+                if Decimal(model[key]) < 0:
+                    raise PlansError(f'{model["name"]} {key} is negative')
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
+        if isinstance(exc, PlansError):
+            raise
+        raise PlansError('Could not read model prices') from exc
+    return raw
+
+
+def _model_table(prices, handling_percent):
+    factor = Decimal(100 + handling_percent) / 100
+    rows = []
+    for model in prices['models']:
+        given_in, given_out = Decimal(model['input_usd']), Decimal(model['output_usd'])
+        rows.append(
+            '<tr><td>{name}</td><td>{maker}</td><td>{gin}</td><td>{gout}</td><td>{yin}</td><td>{yout}</td></tr>'.format(
+                name=_esc(model['name']),
+                maker=_esc(model['maker']),
+                gin=_usd(given_in),
+                gout=_usd(given_out),
+                yin=_usd(_cents(given_in * factor)),
+                yout=_usd(_cents(given_out * factor)),
+            )
+        )
+    note = (
+        f'USD {prices["unit"]}. Provider prices from {prices["source"]}, checked {prices["checked"]}. '
+        f'Credits pay the provider price plus {handling_percent}%.'
+    )
+    return (
+        '<table class="models"><thead><tr><th>Model</th><th>Company</th>'
+        '<th>Provider input</th><th>Provider output</th>'
+        f'<th>Your input</th><th>Your output</th></tr></thead><tbody>{"".join(rows)}</tbody></table>'
+        f'<p class="preview">{_esc(note)}</p>'
+    )
+
+
+def _cents(amount):
+    return amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+def _usd(amount):
+    text = format(amount.normalize(), 'f')
+    whole, _, frac = text.partition('.')
+    return f'${whole}.{frac.ljust(2, "0")}'
 
 
 def read_page(name):

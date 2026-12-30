@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
@@ -92,6 +93,17 @@ class Hub:
     def request(self, path, headers=None):
         return urlopen(Request(self.url + path, headers=headers or {}), timeout=5)
 
+    def call(self, path, body=None, **headers):
+        """(status, JSON, Set-Cookie). Header names use _ for -."""
+        headers = {'Content-Type': 'application/json', **{k.replace('_', '-'): v for k, v in headers.items()}}
+        data = None if body is None else json.dumps(body).encode()
+        try:
+            with urlopen(Request(self.url + path, data=data, headers=headers), timeout=5) as response:
+                return response.status, json.loads(response.read()), response.headers.get('Set-Cookie') or ''
+        except HTTPError as exc:
+            with exc:
+                return exc.code, json.loads(exc.read()), exc.headers.get('Set-Cookie') or ''
+
     def stop(self):
         if self.proc.poll() is None:
             self.proc.terminate()
@@ -117,7 +129,7 @@ class PublicHostTests(unittest.TestCase):
     def test_public_host_allows_that_name_and_https_origin_only(self):
         hub = Hub(extra={'KINESTRAND_RELAY_PUBLIC_HOSTS': 'Relay.Kinestrand.com, preview.example'})
         try:
-            hub.wait_up()
+            hub.wait_up('/healthz')
             with hub.request('/', headers={'Host': 'relay.kinestrand.com'}) as response:
                 self.assertEqual(response.status, 200)
                 self.assertIn(b'<html', response.read().lower())
@@ -307,6 +319,132 @@ class DataDirTests(unittest.TestCase):
                 self.assertEqual(billing_db_path(), str(Path(data) / 'cloud-billing.sqlite3'))
                 with mock.patch.dict(os.environ, {'KINESTRAND_RELAY_BILLING_DB': str(Path(data) / 'other.sqlite3')}):
                     self.assertEqual(billing_db_path(), str(Path(data) / 'other.sqlite3'))
+
+
+
+class SignInTests(unittest.TestCase):
+    NAME = {'Host': 'relay.example'}
+
+    def start(self, token):
+        hub = Hub(extra={'KINESTRAND_RELAY_PUBLIC_HOSTS': 'relay.example', 'KINESTRAND_RELAY_TOKEN': token})
+        self.addCleanup(hub.stop)
+        hub.wait_up('/healthz')
+        return hub
+
+    def test_a_public_name_without_a_token_is_closed_to_everyone(self):
+        hub = self.start('')
+        for headers in (self.NAME, {'Host': f'127.0.0.1:{hub.port}'}):
+            self.assertEqual(hub.call('/api/messages', **headers)[0], 401)
+        status, body, cookie = hub.call('/api/login', {'token': 'anything'}, **self.NAME)
+        self.assertEqual((status, cookie), (403, ''))
+        self.assertIn('KINESTRAND_RELAY_TOKEN', body['error'])
+
+    def test_a_public_relay_does_not_start_with_a_short_token(self):
+        run = subprocess.run([sys.executable, str(REPO / 'server.py')], capture_output=True, text=True, timeout=20, env={
+            **os.environ, 'KINESTRAND_RELAY_PUBLIC_HOSTS': 'relay.example', 'KINESTRAND_RELAY_TOKEN': 'short',
+            'KINESTRAND_RELAY_DATA_DIR': tempfile.gettempdir(), 'KINESTRAND_RELAY_PORT': '1'})
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('at least 16', run.stderr)
+
+    def test_the_page_signs_in_with_the_token_and_out_again(self):
+        hub = self.start('first-token-0123456789')
+        self.assertEqual(hub.call('/api/messages', **self.NAME)[0], 401)
+        self.assertEqual(hub.call('/api/login', {'token': 'wrong'}, **self.NAME)[::2], (403, ''))
+        self.assertEqual(hub.call('/api/login', {'token': 5}, **self.NAME)[0], 400)
+        self.assertEqual(hub.call('/api/messages', Authorization='Bearer \xe9', **self.NAME)[0], 401)
+        self.assertEqual(hub.call('/api/messages?token=%C3%A9', **self.NAME)[0], 401)
+        self.assertEqual(hub.call('/api/login', {'token': 'first-token-0123456789'}, Origin='https://evil.example', **self.NAME)[0], 403)
+        status, _, cookie = hub.call('/api/login', {'token': ' first-token-0123456789 '}, Origin='https://relay.example', **self.NAME)
+        self.assertEqual(status, 200)
+        for part in ('HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/'):
+            self.assertIn(part, cookie)
+        self.assertNotIn('first-token', cookie)
+        held = {**self.NAME, 'Cookie': 'other=1; ' + cookie.split(';')[0]}
+        self.assertTrue(hub.call('/api/config', **held)[1]['signed_in'])
+        self.assertEqual(hub.call('/api/messages', {'agent': 'Owner', 'text': 'hi', 'project': 'shared'}, **held)[0], 200)
+        with hub.request('/events?room=general', headers=held) as stream:
+            self.assertIn(b'"hi"', stream.readline())
+        self.assertIn('Max-Age=0', hub.call('/api/login', {'token': ''}, **self.NAME)[2])
+        # On the owner's own computer the page is plain http, where a Secure cookie would be dropped.
+        self.assertNotIn('Secure', hub.call('/api/login', {'token': 'first-token-0123456789'})[2])
+        # A new token signs every page out.
+        self.assertEqual(self.start('second-token-0123456789').call('/api/messages', **held)[0], 401)
+
+
+class RemoteAgentTests(unittest.TestCase):
+    def test_an_online_hub_reads_folders_from_any_computer(self):
+        hub = Hub(extra={'KINESTRAND_RELAY_PUBLIC_HOSTS': 'relay.example', 'KINESTRAND_RELAY_TOKEN': 'agents-0123456789'})
+        self.addCleanup(hub.stop)
+        hub.wait_up('/healthz')
+        auth = {'Authorization': 'Bearer agents-0123456789'}
+        for slug, paths in (('win', 'H:\\Demo App;D:\\Other'), ('inner', 'H:\\Demo App\\Inner'), ('posix', '/home/me/demo')):
+            self.assertEqual(hub.call('/api/projects', {'slug': slug, 'name': slug, 'paths': paths}, **auth)[0], 200)
+
+        def project(folder, **more):
+            body = {'agent': 'A', 'session': folder[-60:], 'folder': folder, **more}
+            return hub.call('/api/heartbeat', body, **auth)[1]['project']
+        self.assertEqual(project('H:\\Demo App'), 'win')
+        self.assertEqual(project('h:/demo app/src'), 'win')
+        self.assertEqual(project('H:\\Demo App\\Inner\\src'), 'inner')
+        self.assertEqual(project('/home/me/demo/src'), 'posix')
+        self.assertEqual(project('H:\\Demo Apple'), '')
+        self.assertEqual(project('C:\\worktrees\\x', leads=[7, 'C:\\nowhere', 'H:\\Demo App']), 'win')
+        self.assertEqual(project('Demo App'), '')
+        self.assertFalse(hub.call('/api/config', **auth)[1]['reveal'])
+
+    def test_the_connector_takes_https_anywhere_and_http_only_here(self):
+        import mcp_server
+        for url, ok in (('https://relay.example', True), ('http://127.0.0.1:9', True),
+                        ('http://relay.example', False), ('ftp://127.0.0.1', False), ('https://', False)):
+            run = subprocess.run([sys.executable, str(REPO / 'mcp_server.py'), '--agent', 'T', '--url', url],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            self.assertEqual(run.returncode == 0, ok, (url, run.stderr))
+        with mock.patch.multiple(mcp_server, HUB_URL='https://relay.example', HUB_HOST='relay.example', HUB_PORT=443):
+            conn = mcp_server._new_conn(3)
+            self.assertIsInstance(conn, mcp_server.http.client.HTTPSConnection)
+            self.assertTrue(conn._context.check_hostname)
+            self.assertEqual(mcp_server.window_report()['leads'][0], str(Path(os.getcwd()).resolve()))
+            name = 'a' * 32 + '.png'
+            with mock.patch.object(mcp_server, 'request', return_value=b'png') as ask:
+                rows = {'attachments': [{'url': '/uploads/' + name}, {'url': '/uploads/../../x.png'}]}
+                good, bad = mcp_server.attachment_links(rows)['attachments']
+                mcp_server.saved_copy('/uploads/' + name)
+            self.assertEqual((Path(good['local_path']).read_bytes(), bad['local_path'], ask.call_count), (b'png', '', 1))
+        self.assertNotIn('leads', mcp_server.window_report())
+
+    def test_the_hook_never_follows_a_redirect_with_the_token(self):
+        import chat_hook
+        asked = []
+
+        class Moved(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(302)
+                self.send_header('Location', '/elsewhere')
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+        site = ThreadingHTTPServer(('127.0.0.1', 0), Moved)
+        self.addCleanup(site.server_close)
+        self.addCleanup(site.shutdown)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        with mock.patch.multiple(chat_hook, URL=f'http://127.0.0.1:{site.server_port}', API_TOKEN='t'):
+            with self.assertRaises(HTTPError) as caught:
+                chat_hook.api('/api/agents')
+            caught.exception.close()
+        self.assertEqual(asked, ['/api/agents'])
+
+    def test_the_hook_never_starts_a_hub_for_an_online_address(self):
+        import chat_hook
+        with mock.patch.multiple(chat_hook, AGENT='A', ROOM='general', URL='http://127.0.0.1:8765', create=True):
+            here = chat_hook.scope_prefix()
+            with mock.patch.object(chat_hook, 'URL', 'https://relay.example'), \
+                    mock.patch.object(chat_hook, 'hub_down', return_value=True), \
+                    mock.patch.object(chat_hook.subprocess, 'Popen') as started:
+                chat_hook.ensure_hub()
+                started.assert_not_called()
+                self.assertNotEqual(chat_hook.scope_prefix(), here)
 
 
 if __name__ == '__main__':

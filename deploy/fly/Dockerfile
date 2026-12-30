@@ -19,7 +19,8 @@ COPY --link deploy/fly/entrypoint.sh /entrypoint.sh
 
 # The entrypoint starts as root so it can hand the data volume to the relay
 # user, then it drops privileges before server.py runs.
-RUN chmod 755 /entrypoint.sh
+# Git on Windows saves the script with Windows line endings, which stop it from starting.
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod 755 /entrypoint.sh
 
 ENV PYTHONUNBUFFERED=1 \
     KINESTRAND_RELAY_BIND=0.0.0.0 \
