@@ -8,6 +8,7 @@
 <link rel="icon" type="image/png" sizes="256x256" href="/favicon.png?v=3">
 <link rel="icon" href="/favicon.ico?v=3" sizes="any">
 <link rel="apple-touch-icon" href="/favicon.png?v=3">
+<link rel="manifest" href="/manifest.json">
 <style>
 /* Hallmark review: Kinestrand Relay dashboard */
 :root{
@@ -420,6 +421,55 @@ aside h1 span{display:block}
 .fyi-line .fyi-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fyi-line .fyi-time{flex:none;color:var(--dim2)}
 .msg-state{display:inline-block;margin-left:8px}
+/* Put the inbox and conversation ahead of the two side panels. */
+:root{--fd:var(--f);--r:6px}
+aside h1{font-size:calc(21px*var(--ts));line-height:1.4;font-weight:550;letter-spacing:-.5px;margin:4px 0 15px}
+aside h1 span{display:inline}
+#roomTitle,.dash-head h2{font-size:calc(17px*var(--ts));font-weight:500;letter-spacing:0}
+.dash-head{padding:16px;gap:12px}
+#dashClock{font-size:calc(15px*var(--ts));font-weight:var(--fw)}
+#work .panel,.dash-body>section{padding:15px 16px}
+#work,.dash-body{gap:14px}
+.dash-body{padding:14px}
+#work .panel-title{font-size:calc(17px*var(--ts));font-weight:500;letter-spacing:0}
+#work #attentionHeading{font-size:calc(21px*var(--ts))}
+.dash-body section>details>summary,.ptree-head .caption,details.agents-dd>summary{
+ font:500 calc(15px*var(--ts))/1.5 var(--fd);letter-spacing:0}
+.graph-row{padding:14px 4px;gap:7px}
+.graph-row strong,.graph-total,.views button,.card .nm,#openSettings,#tgBtn,#workAdd,#send,.message .name,#pinnedPanel>summary,#pinnedPanel .pin-kind,#pinnedPanel .pin-who,.fyi-line .fyi-who{font-weight:var(--fw)}
+.graph-row strong,.graph-total{font-size:calc(15px*var(--ts))}
+.graph-track{height:4px}
+#workAdd,#openSettings,#tgBtn{border-radius:6px}
+.prow,.agent{padding-block:8px}
+.pname{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.ppath{display:none}
+.proll,.pagents{margin-bottom:6px}
+.dash-body .card{background:transparent;border-radius:0;border:0;border-bottom:1px solid var(--line);padding:12px 2px}
+.dash-body .card:hover{background:var(--panel2)}
+.card .sub{margin-top:4px}
+.card .msg{font-size:calc(13px*var(--ts));line-height:1.55}
+.card:not(.open):not(.st-waiting) .msg{color:var(--dim);-webkit-line-clamp:1}
+#pinnedPanel>summary{padding:10px 14px}
+#pinnedPanel li{padding:7px}
+.message .text{font-size:calc(15px*var(--ts));line-height:1.62}
+#chatScope{width:auto;max-width:100%;font-size:calc(13px*var(--ts))}
+.target-bar{padding:10px 0 4px;border-top:1px solid var(--line)}
+#targetLabel,#routeTitle{overflow-wrap:anywhere;color:var(--text)}
+#routePanel .route-proof{border-top:1px solid var(--line);padding-top:10px}
+#routeTitle{font-size:calc(15px*var(--ts));font-weight:500}
+#routeList{font-size:calc(13px*var(--ts));margin-top:8px;color:var(--dim)}
+.route-row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:6px 0;overflow-wrap:anywhere}
+.route-row span:first-child{color:var(--text)}
+.route-row .reported{color:var(--accent)}
+#routeResult{color:var(--dim);font-size:calc(12px*var(--ts));overflow-wrap:anywhere}
+#routeResult:not(:empty){flex-basis:100%}
+@media(max-width:600px){#work .panel,.dash-body>section{padding:12px}.target-bar{margin:4px 10px 0;padding:5px 0}#recipient{width:125px}#work #attentionHeading{font-size:calc(17px*var(--ts))}}
+.fyi-line{grid-column:1 / -1;align-items:center;padding:6px 2px}
+.fyi-line .fyi-who{flex:0 1 auto;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.message.to-me{border-left-width:3px;background:color-mix(in srgb,var(--relay-orange) 6%,var(--panel));box-shadow:none}
+.message.mine{background:color-mix(in srgb,var(--accent) 5%,var(--panel))}
+.route-proof{font-size:calc(12px*var(--ts));color:var(--dim);margin-top:7px}
+#targetLabel{font-size:calc(14px*var(--ts))}
 </style>
 </head>
 <body>
@@ -427,7 +477,7 @@ aside h1 span{display:block}
 <aside id="roomControls" aria-label="Chat controls">
   <button type="button" id="roomMenuClose" popovertarget="roomControls" popovertargetaction="hide">Close menu</button>
   <h1>Kinestrand <span>Relay</span></h1>
-  <p class="tagline">Chat hub for your AI coding agents</p>
+
   <div class="room-controls">
   <div class="ptree-head"><div class="caption">Projects</div><button type="button" id="toggleAddProj" title="Register a project">+</button></div>
   <select id="projectSelect" aria-label="Active project" hidden></select>
@@ -514,7 +564,8 @@ aside h1 span{display:block}
     <label for="recipient">Send to</label>
     <input id="recipient" list="recipients" value="*" maxlength="240" aria-label="Recipient" title="Leave * to broadcast or use @AgentName in your message for direct routing">
     <datalist id="recipients"><option value="*">All agents</option></datalist>
-    <span id="targetLabel">All agents (or type @AgentName)</span>
+    <span id="targetLabel"></span>
+    <span id="routeResult" role="status"></span>
   </div>
 
   <div class="compose-wrap">
@@ -542,6 +593,11 @@ aside h1 span{display:block}
     <section id="waitPanel" aria-label="Waiting on you">
       <h3><span id="waitTitle">Waiting on you</span><span class="n" id="waitCount"></span></h3>
       <div id="waitList"></div>
+    </section>
+    <section id="routePanel" aria-labelledby="routeTitle">
+      <div id="routeTitle"></div>
+      <div id="routeList"></div>
+      <div class="route-proof" title="Relay records posts and reports. It cannot confirm which project is open in each agent’s app.">Agent app project links · Unverified</div>
     </section>
     <section id="knowledgePanel" aria-label="Project knowledge"><details>
       <summary id="knowledgeHeading">Project knowledge <span id="knowledgeProjectLabel"></span></summary>
@@ -611,6 +667,7 @@ let room = 'general', cursor = 0, stream = null, reconnectTimer = null, reconnec
 let knownAgents = [], projectsList = [], activeProject = {slug: 'shared', name: 'Shared / General', paths: ''};
 let canReveal = false, revealKnown = false;
 let mentionItems = [], mentionIndex = 0, mentionStart = -1;
+let replyRoute = null;
 let pendingImages = [], sending = false;
 let latestByAgent = new Map(), latestByPair = new Map(), projectStats = new Map(), viewVersion = 0;
 let waitingOnViewer = [], openRows = new Set(), projectFilter = sessionStorage.getItem('agent-chat-project-filter') || '';
@@ -678,7 +735,7 @@ function append(rows) {
       row.classList.add('to-me');
       content.append(el('span', 'to-me-tag', 'To you', 'This message is addressed to you'));
     }
-    if (m.project && m.project !== 'shared') {
+    if (m.project) {
       const tag = document.createElement('span');
       tag.className = 'proj-tag';
       tag.textContent = formatProjectName(m.project);
@@ -1037,7 +1094,10 @@ function replyButton(report, keyPrefix) {
     closeThread(); showView('chat');
     $('recipient').value = report.agent;
     const box = $('text');
-    if (!box.value.trim()) box.value = 'Re #' + report.id + ': ';
+    if (replyRoute && box.value.startsWith('Re #' + replyRoute.id + ': ')) box.value = box.value.slice(('Re #' + replyRoute.id + ': ').length);
+    box.value = 'Re #' + report.id + ': ' + box.value;
+    replyRoute = report;
+    updateTargetLabel();
     box.focus(); box.setSelectionRange(box.value.length, box.value.length);
   };
   return reply;
@@ -1385,6 +1445,7 @@ function renderProjectTree() {
         });
         if (folders.length > 3) loc.append(document.createElement('br'), '+' + (folders.length - 2) + ' more');
       }
+      name.title = where.title;
       textWrap.append(name, loc);
       const more = document.createElement('button'); more.type = 'button'; more.className = 'pmenu-btn'; more.textContent = '⋯'; more.title = 'Project options';
       more.setAttribute('aria-expanded', String(openMenu === p.slug));
@@ -1725,6 +1786,7 @@ function renderActiveProject(active) {
   if (!active) return;
   const changedProject = activeProject.slug !== active.slug;
   activeProject = active;
+  updateTargetLabel();
   if (changedProject) { applyMessageFilters(); renderProjectTree(); renderAgents(knownAgents); }
   selectKnowledgeProject(active.slug || 'shared', active.latest_note_id);
   const label = active.name || active.slug || 'Shared / General';
@@ -1779,8 +1841,8 @@ function insertAgentMention(name) {
 
 function detectMentions(text) {
   const knownLower = new Map(knownAgents.map(a => [a.name.toLowerCase(), a.name]));
-  const re = /(^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]{1,80})/g;
-  const trimmedStart = text.length - text.trimStart().length;
+  const re = /(^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]{1,80})(?![A-Za-z0-9_.-/(])/g;
+  let trimmedStart = text.length - text.trimStart().length;
   const found = [];
   let m;
   while ((m = re.exec(text)) !== null) {
@@ -1792,23 +1854,64 @@ function detectMentions(text) {
     let resolved = null;
     if (knownLower.has(low)) resolved = knownLower.get(low);
     else if (atPos === trimmedStart) resolved = raw;
+    if (atPos === trimmedStart) {
+      trimmedStart = re.lastIndex;
+      while (trimmedStart < text.length && /[ ,;\t]/.test(text[trimmedStart])) trimmedStart++;
+    }
     if (resolved && !found.includes(resolved)) found.push(resolved);
   }
   return found;
 }
 
-function updateTargetLabel() {
+function composeProject() {
+  if (workThread) return workItems.find(w => w.id === workThread)?.project || '';
+  if (replyRoute && $('text').value.startsWith('Re #' + replyRoute.id + ':')) return replyRoute.project || 'shared';
+  replyRoute = null;
+  return currentChatProject() || activeProject.slug;
+}
+
+function routeNames() {
   const rec = $('recipient').value.trim();
-  if (rec && rec !== '*') {
-    $('targetLabel').textContent = 'Direct to ' + rec;
-    return;
+  if (!rec || rec === '*') return detectMentions($('text').value);
+  const names = rec.split(',').map(n => n.trim().replace(/^@+/, '')).filter(Boolean);
+  return names.includes('*') ? [] : names;
+}
+
+function updateTargetLabel() {
+  const project = composeProject();
+  const names = routeNames();
+  $('targetLabel').textContent = project ? formatProjectName(project) + ' → ' + (names.join(', ') || 'All agents') : 'Project unavailable';
+  renderRoutes(project, names);
+}
+
+function renderRoutes(project, names) {
+  if ($('messages').hidden) { project = activeProject.slug; names = []; }
+  $('routeTitle').textContent = 'Agent activity · ' + (formatProjectName(project) || 'Project unavailable');
+  const list = $('routeList');
+  const agents = new Map();
+  for (const a of knownAgents) {
+    if (a.online && !isAgentHidden(a.name) && !isOwnerName(a.name)) agents.set(a.name.toLowerCase(), a.name);
   }
-  const mentions = detectMentions($('text').value);
-  if (mentions.length) {
-    $('targetLabel').textContent = 'Direct via @mention: ' + mentions.join(', ');
-  } else {
-    $('targetLabel').textContent = 'All agents (or type @AgentName)';
+  const reports = new Map();
+  for (const s of reportedStates) {
+    if (s.project !== project || isAgentHidden(s.agent, project)) continue;
+    const key = s.agent.toLowerCase();
+    agents.set(key, s.agent);
+    if (!reports.has(key) || s.updated > reports.get(key).updated) reports.set(key, s);
   }
+  const targets = names.length ? names : [...agents.values()].sort();
+  const rows = targets.map(name => {
+    const key = name.toLowerCase();
+    const agent = knownAgents.find(a => a.name.toLowerCase() === key);
+    const report = reports.get(key);
+    const row = el('div', 'route-row');
+    const presence = !agent ? 'Unknown' : agent.online ? 'Online' : 'Offline';
+    row.append(el('span', '', (agent?.name || name) + ' · ' + presence),
+      el('span', report ? 'reported' : '', report ? report.state + ' · ' + dashboardAge(report.updated) : 'No project report',
+        report ? 'Latest status from session ' + report.session + ' · ' + dashboardTime(report.updated) : 'No status reported for this project'));
+    return row;
+  });
+  list.replaceChildren(...(rows.length ? rows : [el('span', '', 'No online agents or project reports')]));
 }
 
 function hideMentionMenu() {
@@ -1986,7 +2089,10 @@ $('compose').onsubmit = async e => {
   sending = true;
   const sendRoom = room;
   const sendRecipient = $('recipient').value.trim() || '*';
-  const sendProject = activeProject.slug;
+  const sendProject = composeProject();
+  if (!sendProject) { sending = false; $('error').textContent = 'Assignment project unavailable.'; return; }
+  const replyId = !workThread && replyRoute?.id;
+  $('routeResult').textContent = '';
   const sendImages = [...pendingImages];
   $('send').disabled = true;
   $('imageButton').disabled = true;
@@ -2005,10 +2111,14 @@ $('compose').onsubmit = async e => {
         attachments,
         recipient: sendRecipient,
         project: sendProject,
+        ...(replyId ? {reply_to:replyId} : {}),
       }),
     });
     const result = await r.json();
     if (!r.ok) throw Error(result.error);
+    $('routeResult').dataset.id = result.id;
+    $('routeResult').textContent = 'Saved #' + result.id + ' in ' + formatProjectName(result.project || sendProject)
+      + ' → ' + (result.recipient === '*' ? 'All agents' : result.recipient) + ' · Read unconfirmed';
     // Only the ordered event stream may advance the message cursor.
     $('text').value = '';
     pendingImages.forEach(item => URL.revokeObjectURL(item.preview));
@@ -2324,6 +2434,7 @@ function fileUnderThread(text, hasImages) {
 function closeThread() {
   if (!workThread) return;
   workThread = 0;
+  updateTargetLabel();
   $('threadBar').hidden = true;
   applyMessageFilters();
   $('messages').scrollTop = $('messages').scrollHeight;
@@ -2581,7 +2692,7 @@ function renderProjectGraphs() {
     return waiting(b[1]) - waiting(a[1]) || b[1].length - a[1].length || a[0].localeCompare(b[0]);
   });
   const max = Math.max(1, ...rows.map(([, items]) => items.length));
-  const buttons = rows.map(([key, items]) => {
+  const buttons = rows.filter(([, items]) => items.length).map(([key, items]) => {
     const name = key ? formatProjectName(key) : 'Unassigned project';
     const row = el('button', 'graph-row');
     row.type = 'button';
@@ -2961,21 +3072,6 @@ renderProjectTree = function () {
   }
 };
 
-const baseRenderAgentsUpgrade = renderAgents;
-renderAgents = function (agents) {
-  baseRenderAgentsUpgrade(agents);
-  if (!reportedStates.length) return;
-  for (const row of $('agents').querySelectorAll('.agent')) {
-    const name = row.querySelector('span:nth-child(2)')?.textContent || '';
-    const mine = reportedStates.filter(s => s.agent.toLowerCase() === name.toLowerCase())
-      .sort((a, b) => ((REPORT_ORDER[a.state] ?? 9) - (REPORT_ORDER[b.state] ?? 9)) || b.updated - a.updated);
-    if (!mine.length) continue;
-    const badge = stateBadge(mine[0]);
-    badge.title += ' · ' + formatProjectName(mine[0].project);
-    row.querySelector('.arm')?.before(badge);
-  }
-};
-
 function isCompactFYI(m, row) {
   const from = String(m.agent || '').toLowerCase();
   if (viewerNames().includes(from) || isOwnerName(from)) return false;
@@ -2990,6 +3086,18 @@ function isCompactFYI(m, row) {
 }
 
 function decorateMessages() {
+  // A citation is evidence of a response in Relay, not a receipt from a native app.
+  const citations = new Map();
+  for (const post of loadedMessages.values()) {
+    if (viewerNames().includes(post.agent.toLowerCase())) continue;
+    for (const match of String(post.text || '').matchAll(/(?<![\w#/&-])#(\d{1,9})(?![\w])/g)) {
+      const id = Number(match[1]);
+      const original = loadedMessages.get(id);
+      if (!original || post.id <= id || projOf(post) !== projOf(original)) continue;
+      if (!citations.has(id)) citations.set(id, new Map());
+      citations.get(id).set(post.agent, post.id);
+    }
+  }
   for (const row of $('messages').querySelectorAll('.message')) {
     const m = loadedMessages.get(Number(row.dataset.id));
     if (!m) continue;
@@ -3017,6 +3125,15 @@ function decorateMessages() {
     }
     const st = reportedStates.find(s => s.message_id === m.id);
     const content = row.querySelector(':scope > div:not(.avatar)');
+    if (content && row.classList.contains('mine')) {
+      let proof = content.querySelector('.route-proof');
+      if (!proof) { proof = el('div', 'route-proof'); content.append(proof); }
+      const refs = citations.get(m.id);
+      const label = refs ? 'Cited by ' + [...refs].map(([name,id]) => name + ' #' + id).join(', ') : 'Read unconfirmed';
+      if (proof.textContent !== label) proof.textContent = label;
+      const result = $('routeResult');
+      if (refs && result.dataset.id === String(m.id)) result.textContent = result.textContent.replace(/ · (Read unconfirmed|Cited by .*)$/, ' · ' + label);
+    }
     const existing = content?.querySelector('.msg-state');
     if (st && content) {
       const badge = stateBadge(st);
@@ -3039,9 +3156,10 @@ function currentChatProject() {
 }
 
 function renderPinned() {
+  updateTargetLabel();
   const panel = $('pinnedPanel');
   if (!panel) return;
-  const project = currentChatProject();
+  const project = workThread ? composeProject() : currentChatProject();
   const inProject = p => !project || String(p || 'shared').toLowerCase() === project;
   const items = [];
   for (const n of workNeeds) {
@@ -3071,6 +3189,10 @@ function renderPinned() {
     list.append(li);
   }
   const chatHidden = $('messages').hidden;
+  if (items.length && !chatHidden && !panel.dataset.initialized) {
+    panel.open = items.length <= 2;
+    panel.dataset.initialized = 'yes';
+  }
   panel.hidden = !items.length || chatHidden;
   $('pinnedCount').textContent = items.length ? String(items.length) : '';
   $('pinnedTitle').textContent = 'Pinned for ' + viewerLabel() + (project ? ' · ' + formatProjectName(project) : '');
@@ -3166,7 +3288,7 @@ append = function (rows) {
   renderPinned();
 };
 const baseResetUpgrade = resetVisibleReports;
-resetVisibleReports = function () { loadedMessages.clear(); baseResetUpgrade(); };
+resetVisibleReports = function () { replyRoute = null; $('routeResult').textContent = ''; loadedMessages.clear(); baseResetUpgrade(); };
 const baseWorkUpgrade = renderWork;
 renderWork = function () { baseWorkUpgrade(); renderProjectTree(); renderPinned(); };
 const baseShowViewUpgrade = showView;

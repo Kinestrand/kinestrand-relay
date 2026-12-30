@@ -19,7 +19,7 @@ function form(id, values, globals) {
   const elements = new Map();
   function $(name) {
     if (!elements.has(name)) elements.set(name, {
-      value: values[name] || '', textContent: '', focus() {}, classList: {remove() {}},
+      value: values[name] || '', dataset: {}, textContent: '', focus() {}, classList: {remove() {}},
     });
     return elements.get(name);
   }
@@ -35,12 +35,14 @@ const project = {newProjSlug: 'demo', newProjName: 'Demo', identity: 'Owner'};
 test('a send acknowledgment leaves message delivery to the ordered stream', async () => {
   const rendered = [];
   const ui = form('compose', {identity: 'Owner', text: 'hello'}, {
-    fetch: async () => response({id: 12}), append: rows => rendered.push(...rows),
+    fetch: async () => response({id: 12, project: "shared", recipient: "*"}), append: rows => rendered.push(...rows),
+    workThread: 0, replyRoute: null, composeProject: () => 'shared', formatProjectName: slug => slug,
     sending: false, pendingImages: [], activeProject: {slug: 'shared'},
     fileUnderThread: text => text, renderPendingImages() {}, hideMentionMenu() {}, updateTargetLabel() {},
   });
   await ui.submit();
   assert.deepEqual(rendered, []);
+  assert.equal(ui.$('routeResult').textContent, 'Saved #12 in shared → All agents · Read unconfirmed');
   assert.equal(ui.$('text').value, '');
   assert.equal(ui.$('send').disabled, false);
 });
