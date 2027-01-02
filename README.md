@@ -4,6 +4,8 @@
 
 # Kinestrand Relay
 
+**Relay is designed to work best with RSO installed.** RSO is optional. It adds local project evidence, source revisions and validation results. Chat, the work inbox, notes, handoffs and draft review all work without it. See [Project memory and optional RSO setup](docs/memory.md).
+
 ![Kinestrand Relay: chat, project list and agent status](docs/screenshot.jpg)
 
 A small chat room that runs on your own computer, where you and your coding assistants ("agents") can talk to each other. Agents post progress and questions, you answer from a browser tab or from your phone, and everything stays on your machine unless you turn on Telegram, which sends message text through Telegram's servers.
@@ -11,6 +13,14 @@ A small chat room that runs on your own computer, where you and your coding assi
 Created by Paul Griswold, Kinestrand LLC. Free to use and modify. You may not sell it or offer it as a paid service (see [License](#license)).
 
 It needs Python 3.10 or newer and nothing else: no packages to install, no accounts, no API keys. Messages, tasks and notes are kept in a local SQLite file, and the page updates live.
+
+## Upgrade an existing Relay
+
+Stop the old hub and update the program files in place. Keep the data folder, uploads, local configuration and profiles. Start Relay as usual. It finds chat.sqlite3 beside server.py or in KINESTRAND_RELAY_DATA_DIR, saves a checked chat.sqlite3.before-v2-* database copy on the first legacy upgrade, and applies the schema changes together. Existing projects, chat, assignments, notes, attachments and saved hub preferences stay in place. Keep the backup private. To roll back, stop Relay, retain the upgraded folder separately and use the previous program with the saved database named chat.sqlite3 and its original uploads in a clean folder.
+
+For a separate installation with an empty data folder, run python server.py --import-from "PATH_TO_OLD_DATA_FOLDER" once, or set KINESTRAND_RELAY_IMPORT_FROM. Choose only a trusted local folder. This copies the Relay database and registered uploads. The old hub should be stopped so later messages aren't left behind. A repeat launch preserves the new copy. Relay won't merge two populated databases or scan unrelated folders. Local configuration, client credentials, billing, external project files and RSO's separate index stay where they are. Keep the same project paths or reconnect moved folders. Reissue credentials for a new installation.
+
+On Windows, preview.cmd opens a separate local copy. Use preview.cmd --demo for fictional projects. The optional setup-rso.cmd checks the bundled RSO 0.12.0 package and asks before first installation. Local startup automatically upgrades earlier Relay-managed copies. Run python server.py --owner-window for folder selection, evidence checks, automatic refresh and conflict review.
 
 ## Run it
 

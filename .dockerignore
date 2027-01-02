@@ -8,6 +8,8 @@ venv
 .env.*
 *.sqlite3
 *.sqlite3-*
+chat.sqlite3.*
+.relay-profiles
 uploads
 local-config.json
 hook_state

@@ -1124,7 +1124,8 @@ class ChatTest(unittest.TestCase):
             for p in processes:
                 self.assertIn('protocolVersion', rpc(p, 'initialize', {'protocolVersion': '2025-06-18'}))
                 tools = rpc(p, 'tools/list')['tools']
-                self.assertEqual(len(tools), 12)
+                self.assertEqual(len(tools), 18)
+                self.assertTrue({"resume_project","save_handoff","submit_draft","claim_run","renew_run","finish_run"} <= {t["name"] for t in tools})
                 self.assertIn('report_loaded_skills', {tool['name'] for tool in tools})
 
             listener = 'mcp-between-waits'

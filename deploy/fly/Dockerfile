@@ -11,7 +11,7 @@ RUN groupadd --gid 1001 relay \
 
 WORKDIR /app
 
-COPY --link --chown=1001:1001 server.py index.html mcp_server.py chat_hook.py ./
+COPY --link --chown=1001:1001 server.py index.html mcp_server.py chat_hook.py relay_import.py relay_memory.py relay_maintenance.py relay_jobs.py relay_vault.py relay_skills.py ./
 COPY --link --chown=1001:1001 assets ./assets
 COPY --link --chown=1001:1001 cloud ./cloud
 COPY --link --chown=1001:1001 tools ./tools

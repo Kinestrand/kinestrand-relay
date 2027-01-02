@@ -379,12 +379,16 @@ def connect():
         db.close()
 
 
-def init_db():
+def init_db(*, keep_registry=False):
+    if (data_dir() / 'chat.sqlite3').is_file():
+        import relay_import
+        relay_import.before_upgrade(data_dir())
     with connect() as db:
         db.execute('PRAGMA journal_mode=WAL')
         db.execute('PRAGMA synchronous=NORMAL')
         db.executescript(
             """
+            BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS messages(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 room TEXT,
@@ -403,6 +407,7 @@ def init_db():
                 updated REAL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS projects_by_slug_nocase ON projects(slug COLLATE NOCASE);
+            CREATE TABLE IF NOT EXISTS memory_policy(project TEXT PRIMARY KEY, access TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS project_notes(
                 id INTEGER PRIMARY KEY, project TEXT NOT NULL, agent TEXT NOT NULL,
                 title TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL
@@ -422,7 +427,6 @@ def init_db():
             );
             """
         )
-        db.execute('BEGIN IMMEDIATE')
         cols = {r['name'] for r in db.execute('PRAGMA table_info(messages)')}
         if 'recipient' not in cols:
             db.execute("ALTER TABLE messages ADD COLUMN recipient TEXT DEFAULT '*'")
@@ -461,7 +465,9 @@ def init_db():
         db.execute('CREATE TABLE IF NOT EXISTS ui_prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL)')
         if 'name_pinned' not in {r['name'] for r in db.execute('PRAGMA table_info(projects)')}:
             db.execute('ALTER TABLE projects ADD COLUMN name_pinned INTEGER NOT NULL DEFAULT 0')
-        sync_registry_projects(db, force=True)
+        if not keep_registry:
+            sync_registry_projects(db, force=True)
+        db.execute('PRAGMA user_version=2')
 
 
 
@@ -715,6 +721,16 @@ def merge_projects(source, target):
             raise ValueError('Pick two different projects')
         if src.lower() == 'shared':
             raise ValueError('The shared project cannot be merged away')
+        if db.execute("SELECT 1 FROM memory_policy WHERE project IN (?,?) AND access!='writer'",(src,dst)).fetchone():
+            raise ValueError('Protected project. Change project access before merging.')
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='relay_runs'").fetchone():
+            if db.execute('SELECT 1 FROM relay_grants WHERE project IN (?,?)',(src,dst)).fetchone() or db.execute('SELECT 1 FROM relay_runs WHERE project=?',(src,)).fetchone():
+                raise ValueError('Project contains agent profiles or run history. Keep its identity.')
+        db.execute('DELETE FROM memory_policy WHERE project=?',(src,))
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_records'").fetchone():
+            db.execute("UPDATE memory_records SET project=?, status=CASE WHEN status='pending' THEN 'rejected' ELSE status END WHERE project=?", (dst,src))
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_archive'").fetchone():
+            db.execute('UPDATE memory_archive SET project=? WHERE project=?',(dst,src))
         for table in ('messages', 'project_notes', 'work'):
             db.execute(f'UPDATE {table} SET project=? WHERE lower(project)=lower(?)', (dst, src))
         db.execute('UPDATE room_state SET project=? WHERE lower(project)=lower(?)', (dst, src))
@@ -952,7 +968,13 @@ def active_project_for_room(db, room, agent=None, project=''):
     project = db.execute('SELECT slug, name, paths FROM projects WHERE slug=? COLLATE NOCASE', (slug,)).fetchone()
     active = annotate_project(project) if project else {'slug': slug, 'name': slug, 'paths': '', 'folders': []}
     newest = db.execute('SELECT MAX(id) FROM project_notes WHERE project=?', (active['slug'],)).fetchone()[0]
-    return {**active, 'room': room, 'updated_by': (agent if own else state['updated_by'] if state else ''),
+    memory = 0
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_records'").fetchone():
+        memory = db.execute("SELECT max(id) FROM memory_records WHERE project=?", (active['slug'],)).fetchone()[0] or 0
+    runs = 0
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='relay_runs'").fetchone():
+        runs = db.execute("SELECT MAX(updated) FROM relay_runs WHERE project=?", (active['slug'],)).fetchone()[0] or 0
+    return {**active, 'latest_memory_id':memory, 'run_revision':str(runs), 'room': room, 'updated_by': (agent if own else state['updated_by'] if state else ''),
             'updated': state['updated'] if state else 0, 'latest_note_id': newest or 0}
 
 
@@ -1141,7 +1163,7 @@ def note_project(db, project):
     return row['slug']
 
 
-def publish_note(data):
+def publish_note(data,owner=False,profile=""):
     room = note_field({'room': data.get('room', 'general')}, 'room', 80)
     agent = note_field(data, 'agent', 80)
     project = note_field(data, 'project', 80)
@@ -1149,7 +1171,23 @@ def publish_note(data):
     body = note_field(data, 'body', 8000)
     created = time.time()
     with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
         project = note_project(db, project)
+        policy = db.execute('SELECT access FROM memory_policy WHERE project=?',(project,)).fetchone()
+        if profile:
+            import relay_jobs
+            relay_jobs.schema(db)
+            access,agent_name=relay_jobs.identity(db,project,profile,owner)
+            policy=(access,)
+            agent=agent_name or agent
+        if policy and not owner and policy[0]!='writer':
+            if policy[0]=='read-only':
+                raise ValueError('Project knowledge is read-only')
+            db.rollback()
+            import relay_memory
+            result = relay_memory.handle(sys.modules[__name__],dict(op='draft',room=room,project=project,agent=agent,title=title,body=body),False,profile)
+            bump_state()
+            return result
         cur = db.execute('INSERT INTO project_notes(project, agent, title, body, created) VALUES(?,?,?,?,?)',
                          (project, agent, title, body, created))
         ident = cur.lastrowid
@@ -1582,6 +1620,8 @@ class Handler(BaseHTTPRequestHandler):
                     .replace('&', '\\u0026')
                 ).encode('ascii', 'backslashreplace')
                 body = (ROOT / 'index.html').read_bytes().replace(b'__OWNER_NAME__', escaped_owner)
+                if cloud_mode():
+                    body=body.replace(b'<body>',b'<body data-hosted="true">')
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.send_header('Content-Length', str(len(body)))
@@ -1648,11 +1688,24 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Invalid before cursor')
                     with connect() as db:
                         project = note_project(db, q.get('project', [''])[0])
+                        if self.headers.get('X-Relay-Profile'):
+                            import relay_jobs
+                            relay_jobs.schema(db)
+                            relay_jobs.identity(db,project,self.headers['X-Relay-Profile'],False)
                         rows = db.execute('SELECT * FROM project_notes WHERE project=? AND id<? ORDER BY id DESC LIMIT 21',
                                           (project, before)).fetchall()
                 except ValueError as exc:
                     return self.reply({'error': str(exc)}, 400)
-                self.reply({'entries': [dict(row) for row in rows[:20]], 'more': len(rows) > 20})
+                entries = [dict(row) for row in rows[:20]]
+                with connect() as db:
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_records'").fetchone():
+                        revisions = {json.loads(r['payload']).get('replace'):r['result'] for r in db.execute(
+                            'SELECT payload,result FROM memory_records WHERE project=? AND result IS NOT NULL',(project,))}
+                        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_archive'").fetchone():
+                            revisions.update({r[0]:'archive' for r in db.execute("SELECT note FROM memory_archive WHERE project=?",(project,))})
+                        for entry in entries:
+                            if entry['id'] in revisions: entry['replaced_by']=revisions[entry['id']]
+                self.reply({'entries': entries, 'more': len(rows) > 20})
             elif url.path == '/api/work':
                 self.reply(work_data(room, agent))
             elif url.path == '/api/messages':
@@ -1686,6 +1739,7 @@ class Handler(BaseHTTPRequestHandler):
                     seen = (q['seen_project'][0], q['seen_note'][0]) if 'seen_project' in q and 'seen_note' in q else None
                     initial_project = None
                     initial_note = None
+                    last_activity = (q['seen_memory'][0],q['seen_runs'][0]) if 'seen_memory' in q and 'seen_runs' in q else None
                     while True:
                         with condition:
                             ver = state_version
@@ -1695,6 +1749,11 @@ class Handler(BaseHTTPRequestHandler):
                         active = page['active_project']
                         if page['messages'] or remaining <= 0:
                             break
+                        if not project or active['slug'].lower()==filter_project.lower():
+                            activity = (str(active['latest_memory_id']),active['run_revision'])
+                            if last_activity is not None and activity != last_activity:
+                                break
+                            last_activity = activity
                         if not project:
                             if seen is not None and seen != (active['slug'], str(active['latest_note_id'])):
                                 break
@@ -1811,7 +1870,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({'error': 'Unauthorized'}, 401, close=True)
         valid_paths = {
             '/api/login',
-            '/api/uploads', '/api/knowledge', '/api/work',
+            '/api/uploads', '/api/knowledge', '/api/work', '/api/memory',
             '/api/projects', '/api/room/project', '/api/messages', '/api/heartbeat', '/api/telegram',
             '/api/projects/merge', '/api/projects/rename', '/api/projects/reveal',
             '/api/skills', '/api/prefs', '/api/agent_state', '/api/agent_state/seen',
@@ -1824,7 +1883,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get('Content-Length', '0'))
             # Escaped Unicode can use 12 bytes per note character on the wire.
-            maximum = {'/api/uploads': MAX_UPLOAD_BODY, '/api/knowledge': 128 * 1024}.get(path, 65536)
+            maximum = {'/api/uploads': MAX_UPLOAD_BODY, '/api/memory': 16*1024*1024 if self.headers.get('X-Relay-Window') else 128*1024, '/api/knowledge': 128 * 1024}.get(path, 65536)
             if not 0 < size <= maximum:
                 return self.reply({'error': 'Request too large or empty'},
                                   413 if path == '/api/uploads' else 400, close=True)
@@ -1840,8 +1899,19 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/uploads':
                 return self.reply({'attachment': save_upload(data, include_local_path=include_local)}, 201)
 
+            profile=self.headers.get('X-Relay-Profile','')
+            key=getattr(self.server,'owner_window','')
+            owner=bool(key and self.local_skills() and hmac.compare_digest(key.encode(),self.headers.get('X-Relay-Window','').encode()))
+            if path == '/api/memory':
+                if cloud_mode():
+                    return self.reply({'error':'Local Relay only'},403)
+                import relay_memory
+                result=relay_memory.handle(sys.modules[__name__],data,owner,profile)
+                if data.get('op') not in ('read','resume','evidence','runs','claim','renew','health','snapshot','compare','rso-status','rso-review','rso-resume','rso-changes','refresh-index'):
+                    bump_state()
+                return self.reply(result)
             if path == '/api/knowledge':
-                return self.reply(publish_note(data), 201)
+                return self.reply(publish_note(data,owner,profile), 201)
 
             if path == '/api/projects/reveal':
                 # A hosted hub must never open a folder, even for a local-looking request.
@@ -2370,13 +2440,22 @@ def main():
         raise SystemExit('KINESTRAND_RELAY_TOKEN is too short to guard a Relay with a public name. Use at least 16 characters.')
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=None)
+    parser.add_argument('--owner-window', action='store_true')
+    parser.add_argument('--import-from', type=Path, help='Copy work from a trusted Relay data folder into an empty installation once')
     args = parser.parse_args()
     guard_cloud_stripe_key()
     folder = data_dir()
     folder.mkdir(parents=True, exist_ok=True)
+    previous = args.import_from or os.environ.get('KINESTRAND_RELAY_IMPORT_FROM')
+    if previous:
+        import relay_import
+        relay_import.transfer(previous, folder, UPLOAD_ID)
     if os.environ.get('KINESTRAND_RELAY_DATA_DIR', '').strip():
         uploads_dir().mkdir(parents=True, exist_ok=True)
     init_db()
+    if not hosted() and (ROOT / 'setup_rso.py').is_file():
+        import setup_rso
+        setup_rso.check_optional()
     threading.Thread(target=telegram_poll_loop, daemon=True).start()
     threading.Thread(target=telegram_alert_loop, daemon=True).start()
     start_offsite_backup()
@@ -2384,6 +2463,13 @@ def main():
     port = listen_port(args.port)
     server = FastThreadingHTTPServer((host, port), Handler)
     print(f'Kinestrand Relay: http://{host}:{port}', flush=True)
+    if args.owner_window and host == '127.0.0.1' and not cloud_mode():
+        import webbrowser
+        server.owner_window=os.urandom(32).hex()
+        if (ROOT / 'relay_maintenance.py').is_file():
+            import relay_maintenance
+            relay_maintenance.start(sys.modules[__name__])
+        webbrowser.open(f'http://127.0.0.1:{server.server_port}/#window='+server.owner_window)
     server.serve_forever()
 
 

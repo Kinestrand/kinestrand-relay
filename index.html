@@ -510,6 +510,25 @@ aside h1 span{display:inline}
 #skillStatus{padding:9px 16px;color:var(--dim);border-top:1px solid var(--line);max-height:14vh;overflow:auto}
 #skillDetail .skillRemove{color:var(--bad);margin-top:16px}
 @media(max-width:650px){#skillBody{grid-template-columns:1fr;grid-template-rows:34% 66%}#skillList{border-bottom:1px solid var(--line)}}
+#memory{flex:1;min-height:0;overflow:auto;padding:18px clamp(12px,3vw,36px);container-type:inline-size}
+#memory .memRow,#memTabs{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#memory h2{font-size:21px;margin:0 auto 0 0}#memory h3{font-size:17px;text-transform:none;letter-spacing:0;margin:5px 0}
+@container(max-width:470px){#memory #memTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0}#memory #memTabs button{font-size:14px;padding:8px 1px}}
+#memTabs{border-bottom:1px solid var(--line);margin:12px 0}
+#memTabs button{border:0;border-radius:0;background:none;color:var(--dim);padding:9px 6px;border-bottom:2px solid transparent}
+#memTabs button[aria-pressed=true]{color:var(--text);border-color:var(--accent)}
+#memory article,#knowledgePanel,#memEdit{padding:14px;margin:10px 0;border-radius:10px;background:var(--panel);border:1px solid var(--line);overflow-wrap:anywhere}
+#memory p,#memory dialog p{white-space:pre-wrap;margin:6px 0 12px;line-height:1.5}
+#memDetail button[aria-pressed=true]{outline:2px solid var(--accent)}#memory #memAlert{overflow-wrap:anywhere}#memBody details{padding:6px 0}#memory #memBody .memRow select{width:auto;max-width:100%}#memory small,#memory summary{color:var(--dim)}#memory summary{cursor:pointer}
+#memory label{display:block;margin:8px 0}#memory textarea{min-height:80px}
+#memory :is(input:not([type=checkbox]),textarea,select){width:100%;max-width:100%;box-sizing:border-box}
+#memory .memSource{font-size:13px;margin:3px 4px 3px 0;white-space:normal;overflow-wrap:anywhere}
+#memory .memWarn{color:var(--warn)}#memory .memGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:8px}
+#memory dialog{max-width:min(560px,88vw);max-height:75vh;overflow:auto;overflow-wrap:anywhere}
+#memory svg{display:block;width:100%;max-height:400px}
+#memory svg text{font:13px var(--f);fill:var(--text)}
+body.memoryOpen :is(#pinnedPanel,#workSaved,.compose-wrap,.target-bar,#threadBar,#chatScope){display:none!important}
+@media(max-width:700px){#views{flex-wrap:wrap}#views button{padding:6px}}
 </style>
 </head>
 <body>
@@ -555,6 +574,7 @@ aside h1 span{display:inline}
     <nav id="views" class="views" aria-label="View" hidden>
       <button type="button" id="viewWork" title="What needs you, and assignments">Work inbox<span id="needsBadge" class="count" hidden></span></button>
       <button type="button" id="viewChat">Chat</button>
+      <button type="button" id="viewMemory">Memory</button>
     </nav>
     <select id="chatScope" aria-label="Chat project filter" title="Active project shows only that project's messages. 'Active + my messages' also lets through other projects' direct messages and @all.">
       <option value="active">Active project</option><option value="mine">Active + my messages</option><option value="all">All projects</option>
@@ -564,7 +584,29 @@ aside h1 span{display:inline}
     <div id="projectFolder"></div>
   </header>
 
-  <section id="work" aria-label="Work" hidden>
+  <section id="memory" hidden aria-label="Project memory">
+    <div class="memRow"><h2 id="memTitle"></h2><button id="memReload">Refresh</button></div>
+    <nav id="memTabs" aria-label="Memory pages"></nav>
+    <div id="memAlert" role="status"></div>
+    <div id="memBody"></div>
+    <dialog id="memDetail"></dialog>
+    <section id="knowledgePanel" aria-label="Project knowledge"><details open>
+      <summary id="knowledgeHeading">Project knowledge <span id="knowledgeProjectLabel"></span></summary>
+      <div class="knowledge-actions"><details id="knowledgeComposer">
+        <summary>New note</summary>
+        <form id="knowledgeForm">
+          <label for="knowledgeTitle">Title</label><input id="knowledgeTitle" maxlength="160" required>
+          <label for="knowledgeBody">Note</label><textarea id="knowledgeBody" maxlength="8000" required></textarea>
+          <button type="submit" id="knowledgePublish" disabled>Publish note</button>
+        </form>
+      </details><button type="button" id="knowledgeRefresh">Refresh</button></div>
+      <p id="knowledgePublishStatus" role="status"></p>
+      <p id="knowledgeStatus" role="status"></p>
+      <ol id="knowledgeEntries"></ol>
+      <button id="knowledgeOlder" type="button" hidden>Load older notes</button>
+    </details></section>
+  </section>
+  <section id="work"  aria-label="Work" hidden>
     <section class="panel" aria-labelledby="attentionHeading">
       <div class="attention-bar">
       <h2 id="attentionHeading" class="panel-title" title="An agent is on this list only when it asked you for a decision or an approval. It stays until you answer or dismiss it."><span>Needs you</span><span class="n" id="attentionCount"></span></h2>
@@ -628,21 +670,6 @@ aside h1 span{display:inline}
       <h3><span id="waitTitle">Waiting on you</span><span class="n" id="waitCount"></span></h3>
       <div id="waitList"></div>
     </section>
-    <section id="knowledgePanel" aria-label="Project knowledge"><details>
-      <summary id="knowledgeHeading">Project knowledge <span id="knowledgeProjectLabel"></span></summary>
-      <div class="knowledge-actions"><details id="knowledgeComposer">
-        <summary>New note</summary>
-        <form id="knowledgeForm">
-          <label for="knowledgeTitle">Title</label><input id="knowledgeTitle" maxlength="160" required>
-          <label for="knowledgeBody">Note</label><textarea id="knowledgeBody" maxlength="8000" required></textarea>
-          <button type="submit" id="knowledgePublish" disabled>Publish note</button>
-        </form>
-      </details><button type="button" id="knowledgeRefresh">Refresh</button></div>
-      <p id="knowledgePublishStatus" role="status"></p>
-      <p id="knowledgeStatus" role="status"></p>
-      <ol id="knowledgeEntries"></ol>
-      <button id="knowledgeOlder" type="button" hidden>Load older notes</button>
-    </details></section>
     <section aria-label="Agents">
       <details open><summary><span title="Click a card to read the whole message">Agents</span><span class="n" id="agentCount"></span></summary>
       <div id="agentDashboard" class="cards"></div>
@@ -748,7 +775,7 @@ let pendingImages = [], sending = false;
 let latestByAgent = new Map(), latestByPair = new Map(), projectStats = new Map(), viewVersion = 0;
 let waitingOnViewer = [], openRows = new Set(), projectFilter = sessionStorage.getItem('agent-chat-project-filter') || '';
 let stateFilter = sessionStorage.getItem('agent-chat-state-filter') || '';
-let workView = sessionStorage.getItem('agent-chat-view') === 'chat' ? 'chat' : 'work', workReady = false;
+let workView = ['memory','chat'].includes(sessionStorage.getItem('agent-chat-view')) ? sessionStorage.getItem('agent-chat-view') : 'work', workReady = false;
 let workItems = [], workNeeds = [], workStates = [], workThread = 0, workSnapshot = '', workTimer = null, workRequest = 0;
 let workEditing = null, chatAtBottom = true;
 const needDrafts = new Map(), openNeeds = new Set();
@@ -1860,6 +1887,7 @@ function renderKnowledgeEntry(entry) {
   const row = el('li'), details = el('details');
   row.dataset.id = String(entry.id);
   const summary = el('summary', '', entry.title);
+  if(entry.replaced_by) summary.append(el('small','note-meta',entry.replaced_by==='archive'?'Archived':'Replaced by #'+entry.replaced_by));
   summary.append(el('small', 'note-meta', entry.agent + ' · ' + new Date(entry.created * 1000).toLocaleString()));
   details.append(summary, el('p', '', entry.body));
   row.append(details);
@@ -1916,7 +1944,13 @@ $('knowledgeForm').onsubmit = async event => {
       $('knowledgeTitle').value = $('knowledgeBody').value = '';
       $('knowledgeComposer').open = false;
     }
+    if(created?.status==='pending'){
+      $('knowledgePublishStatus').textContent='Draft submitted for review.';
+      if(typeof loadMemory==='function')loadMemory();
+      return;
+    }
     $('knowledgePublishStatus').textContent = 'Note published.';
+    if(typeof loadMemory==='function' && !document.body.dataset.hosted) loadMemory();
     if (created && created.id !== undefined) {
       if (Number.isInteger(created.id)) knowledgeRevision = created.id;
       const list = $('knowledgeEntries');
@@ -1938,7 +1972,10 @@ $('knowledgeOlder').onclick = () => loadKnowledge(true);
 function renderActiveProject(active) {
   if (!active) return;
   const changedProject = activeProject.slug !== active.slug;
+  const newMemory=(memPage==='Runs'&&active.run_revision!==activeProject.run_revision)||active.latest_memory_id!==activeProject.latest_memory_id||active.latest_note_id!==activeProject.latest_note_id;
   activeProject = active;
+  if(!document.body.dataset.hosted && !changedProject && newMemory && !$('memory').hidden && !$('memEdit') && memPage!=='Evidence')loadMemory();
+  if(changedProject && !$('memory').hidden) loadMemory();
   updateTargetLabel();
   if (changedProject) { applyMessageFilters(); renderProjectTree(); renderAgents(knownAgents); }
   selectKnowledgeProject(active.slug || 'shared', active.latest_note_id);
@@ -2718,15 +2755,20 @@ $('chatScope').onchange = applyMessageFilters;
 function showView(view, remember = true) {
   const box = $('messages');
   if (!box.hidden) chatAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const memory = view === 'memory';
+  $('memory').hidden = !memory;
+  document.body.classList.toggle('memoryOpen',memory);
+  $('viewMemory').setAttribute('aria-pressed',String(memory));
+  if(memory) loadMemory();
   const work = view === 'work' && workReady;
   $('work').hidden = !work;
-  box.hidden = work;
+  box.hidden = work || memory;
   $('chatScope').hidden = work || !!workThread;
   $('threadBar').hidden = work || !workThread;
   document.querySelector('.target-bar').hidden = work;
   document.querySelector('.compose-wrap').hidden = work;
   $('viewWork').setAttribute('aria-pressed', String(work));
-  $('viewChat').setAttribute('aria-pressed', String(!work));
+  $('viewChat').setAttribute('aria-pressed', String(!work && !memory));
   if (!work && chatAtBottom) box.scrollTop = box.scrollHeight;
   if (remember) { workView = view; sessionStorage.setItem('agent-chat-view', view); }
 }
@@ -2772,7 +2814,9 @@ function jumpToMessage(id) {
 }
 
 async function postJSON(path, body) {
-  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const headers={'Content-Type':'application/json'};
+  if(path==='/api/knowledge' && typeof sessionStorage!=='undefined')headers['X-Relay-Window']=sessionStorage.getItem('relayWindow')||'';
+  const r = await fetch(path, {method: 'POST', headers, body: JSON.stringify(body)});
   const data = await r.json();
   if (!r.ok) throw Error(data.error || 'Request failed');
   return data;
@@ -3657,6 +3701,588 @@ $('customColors')?.addEventListener('input', () => setTimeout(scheduleHubPrefs, 
   panel.append(summary, list);
   $('messages').before(panel);
 })();
+if(document.body.dataset.hosted){
+ $('viewMemory').hidden=true;
+ $('waitPanel').after($('knowledgePanel'));
+ if(workView==='memory')workView='work';
+}
+const windowKey = new URLSearchParams(location.hash.slice(1)).get('window');
+if(windowKey && /^[a-f0-9]{64}$/.test(windowKey)){
+ sessionStorage.setItem('relayWindow',windowKey);
+ history.replaceState(null,'',location.pathname+location.search);
+}
+let memPage='Handoffs', memState, memVersion=0;
+const memFolders=new Map();
+const memBody=$('memBody'), memAlert=$('memAlert');
+function memButton(label,fn,cls=''){
+ const b=el('button',cls,label);b.type='button';b.onclick=fn;return b;
+}
+async function memRequest(op,values={}){
+ const project=activeProject.slug,version=memVersion;
+ const resp=await fetch('/api/memory',{method:'POST',headers:{'Content-Type':'application/json','X-Relay-Window':sessionStorage.getItem('relayWindow')||''},
+ body:JSON.stringify({room,project,op,agent:$('identity').value.trim()||OWNER,...values})});
+ const data=await resp.json();
+ if(version!==memVersion||activeProject.slug!==project)return;
+ if(!resp.ok)throw Error(data.error||'Memory unavailable');
+ return data;
+}
+async function loadMemory(){
+ const version=++memVersion;
+ memState=null;window.speechSynthesis?.cancel();
+ $('memDetail').close();
+ $('memTitle').textContent=activeProject.name||activeProject.slug;
+ $('knowledgePanel').hidden=true;
+ $('memTabs').replaceChildren();memBody.replaceChildren();memAlert.textContent='Loading…';
+ try{
+ const state=await memRequest('read');
+ if(!state||state.project!==activeProject.slug)return;
+ if(!state.owner&&memPage==='Runs')memPage='Handoffs';
+ const folder=memFolders.get(state.project);
+ if(state.owner&&state.folders?.includes(folder))state.folder_path=folder;
+ memState=state;memAlert.textContent='';renderMemory();
+ }catch(e){if(version===memVersion)memAlert.textContent=e.message}
+}
+function showSource(n){
+ const d=$('memDetail');
+ d.replaceChildren(memButton('Close',()=>d.close()),el('h3','',n.title),el('small','',n.agent+' · #'+n.id+' · '+new Date(n.created*1000).toLocaleString()),el('p','',n.body),el('small','','Revision '+n.revision));
+ const refs=memState.records.filter(r=>r.sources.some(x=>x.id===n.id));
+ if(refs.length)d.append(el('h3','','Used by'),...refs.map(r=>el('p','',r.title+' · '+r.agent)));
+ if(!d.open)d.showModal();
+}
+function sourceButton(n){return memButton('#'+n.id+' '+n.title,()=>showSource(n),'memSource')}
+function editMemory(kind,previous=null,target=null){
+ const f=el('form');f.id='memEdit';
+ const draft=kind==='draft';
+ f.append(el('h3','',draft?(target?'Revise note #'+target.id:'New draft'):'Save handoff'));
+ const controls={};
+ function field(key,label,tag,value='',required=false){
+ const box=el('label','',label),c=el(tag);controls[key]=c;c.required=required;c.value=value;box.append(c);f.append(box);return c;
+ }
+ field('title','Title','input',target?.title||previous?.title||'',true).maxLength=160;
+ field('body',draft?'Proposed text':'Work completed','textarea',previous?.body||target?.body||'',true).maxLength=8000;
+ if(!draft){
+ field('choices','Decisions','textarea',previous?.choices);
+ field('missing','Open questions','input',previous?.missing);
+ field('next_step','Next action','input',previous?.next_step,true);
+ }
+ const tasks=field('task','Assignment','select');tasks.add(new Option('None',''));
+ for(const t of memState.work)tasks.add(new Option('W-'+t.id+' · '+t.title,t.id,false,t.id===previous?.task));
+ const sources=el('details'),picked=new Set();
+ sources.append(el('summary','','Source notes'));
+ for(const n of memState.notes.filter(n=>!n.replaced_by)){
+ const row=el('label'),c=el('input');c.type='checkbox';
+ c.checked=n.id===target?.id||!!previous?.sources.some(x=>x.id===n.id||memState.notes.find(y=>y.id===x.id)?.replaced_by===n.id);
+ c.disabled=n.id===target?.id;
+ c.onchange=()=>c.checked?picked.add(n.id):picked.delete(n.id);c.onchange();
+ row.append(c,sourceButton(n));sources.append(row);
+ }
+ if(memState.notes.length)f.append(sources);
+ const save=el('button','',draft?'Submit for review':'Save handoff');save.type='submit';
+ f.append(save,memButton('Cancel',renderMemory));
+ f.onsubmit=async e=>{
+ e.preventDefault();save.disabled=true;
+ const data=Object.fromEntries(Object.entries(controls).map(([k,c])=>[k,c.value]));
+ data.receipt=f.dataset.receipt;data.task=Number(data.task)||null;data.parent=previous?.id;data.replace=target?.id;data.sources=[...picked];
+ try{if(await memRequest(kind,data)){memPage=draft?'Review':'Handoffs';await loadMemory()}}
+ catch(err){memAlert.textContent=err.message}finally{save.disabled=false}
+ };
+ $('knowledgePanel').hidden=true;memBody.replaceChildren(f);controls.title.focus();
+}
+function memField(form,label,tag='input',opts=[]){
+ const box=el('label','',label),c=el(tag);
+ for(const [value,text] of opts)c.add(new Option(text,value));
+ box.append(c);form.append(box);return c
+}
+async function runAction(op,data){
+ try{const result=await memRequest(op,data);if(!result)return;await loadMemory();return result}
+ catch(e){memAlert.textContent=e.message}
+}
+async function profileSettings(box){
+ const data=await memRequest('runs');
+ if(!data||!box.isConnected)return;
+ for(const a of data.agents){
+ const row=el('div','memRow');
+ row.append(el('span','',a.name+' / '+a.role),memButton('Revoke',()=>runAction('revoke',{name:a.name})));box.append(row)
+ }
+ const f=el('form'),name=memField(f,'Agent name'),access=memField(f,'Agent access','select',[['read-only','Read only'],['draft-only','Draft only'],['writer','Writer']]);
+ name.required=true;
+ const b=el('button','','Create profile');
+ b.title='Replaces any previous profile for this agent. Other clients become read only.';
+ f.append(b);box.append(f);
+ f.onsubmit=async e=>{
+ e.preventDefault();b.disabled=true;
+ const result=await runAction('grant',{name:name.value,access:access.value});
+ if(result)memAlert.textContent='Other clients are read only. Add to the local MCP command: --profile "'+result.path+'"';
+ b.disabled=false
+ }
+}
+function speakLocal(text){
+ const synth=window.speechSynthesis,voice=synth?.getVoices().find(v=>v.localService&&v.lang.startsWith('en'));
+ if(!voice){memAlert.textContent='No local English voice available.';return}
+ synth.cancel();const msg=new SpeechSynthesisUtterance(text);msg.voice=voice;synth.speak(msg)
+}
+function runForm(data,old=null){
+ const form=el('form');form.id='memEdit';
+ form.append(el('h3','',old?'Run with current notes':'New run'));
+ const channel=memField(form,'Room','select',data.channels.map(k=>[k,k]));
+ const recipe=memField(form,'Method','select',[...data.recipes.map(k=>[k,'Local / '+k]),['','Connected agents']]);
+ const team=el('div'),roster=data.agents.filter(a=>a.role!=='read-only');
+ const who=memField(team,'Next speaker','select',roster.map(a=>[a.name,a.name]));
+ let order=old?.workers.slice()||[];
+ const turns=el('p');
+ function update(){turns.textContent=order.join(' → ')||'No speakers selected';team.hidden=!!recipe.value}
+ team.append(memButton('Add turn',()=>{if(who.value&&order.length<8)order.push(who.value);update()}),memButton('Undo turn',()=>{order.pop();update()}),turns);
+ if(!roster.length)team.append(el('p','','Create a draft or writer profile in Review first.'));
+ form.append(team);
+ const title=memField(form,'Run title'),body=memField(form,'Brief','textarea');
+ title.required=body.required=true;title.maxLength=145;body.maxLength=2000;
+ const task=memField(form,'Assignment','select',[['','None'],...memState.work.map(w=>[w.id,'W-'+w.id+' / '+w.title])]);
+ if(old){title.value=old.title;body.value=old.body;channel.value=old.channel;recipe.value=old.recipe;task.value=old.task||''}
+ const selected=new Map(),choices=el('div','memGrid'),volume=el('p'),preview=el('details'),passages=el('p');
+ preview.append(el('summary','','Inspect selected context'),passages);
+ function refresh(){
+ const lines=[...selected.values()].map(n=>n.title+'\n'+n.body).join('\n\n');
+ passages.textContent=lines;volume.textContent=selected.size+' sources · '+new TextEncoder().encode(lines).length+' bytes · $0 Relay spend';
+ }
+ const before=new Set(old?.sources.map(n=>n.id)||[]);
+ for(const n of [...memState.notes].reverse())if(before.has(n.id)&&n.replaced_by)before.add(n.replaced_by);
+ for(const n of memState.notes.filter(n=>!n.replaced_by)){
+ const row=el('label'),c=el('input');c.type='checkbox';c.checked=before.has(n.id);
+ c.onchange=()=>{if(c.checked)selected.set(n.id,n);else selected.delete(n.id);refresh()};c.onchange();
+ row.append(c,document.createTextNode(' '+n.title));choices.append(row)
+ }
+ recipe.onchange=update;update();refresh();
+ const submit=el('button','','Start run');
+ form.append(choices,volume,preview,submit,memButton('Cancel',renderMemory));
+ form.onsubmit=async e=>{
+ e.preventDefault();submit.disabled=true;
+ await runAction('queue',{channel:channel.value,recipe:recipe.value,title:title.value,body:body.value,workers:recipe.value?[]:order,sources:[...selected.keys()],task:Number(task.value)||null,parent:old?.parent||null});
+ submit.disabled=false
+ };
+ memBody.replaceChildren(form)
+}
+async function showRuns(){
+ const data=await memRequest('runs');if(!data||memPage!=='Runs')return;
+ const list=el('div'),channel=el('select');channel.setAttribute('aria-label','Filter room');
+ channel.add(new Option('All rooms',''));
+ for(const k of data.channels)channel.add(new Option(k,k));
+ const row=el('div','memRow');row.append(memButton('New run',()=>runForm(data)),channel);
+ memBody.replaceChildren(row);rsoPanel("changes","Source changes");memBody.append(list);
+ channel.onchange=()=>{
+ list.replaceChildren();
+ for(const j of data.runs.filter(j=>!channel.value||j.plan.channel===channel.value)){
+ const plan=j.plan,card=el('article');
+ const expired=j.status==='running'&&Date.now()/1000>=j.expires;
+ const state=j.status==='review'?[...new Set(j.reviews)].join(', '):expired?'Available to reclaim':j.status;
+ card.append(el('small','',plan.channel+' · '+state+' · '+new Date(j.created*1000).toLocaleString()),el('h3','',plan.title),el('p','',plan.recipe||plan.workers.join(' → ')));
+ const receipt=el('details');receipt.append(el('summary','','Run record'),el('p','',plan.body),...plan.sources.map(sourceButton),el('p','',plan.provider+' / '+plan.policy+' / $'+plan.actual+'\n'+j.job_key));
+ for(const turn of j.turns)receipt.append(el('h3','',turn.agent),el('p','',turn.body));
+ receipt.append(previewPack(plan));card.append(receipt);
+ if(plan.recipe==="Matching game")card.append(memButton("Play matching game",()=>openMatchingGame(plan.sources)));
+ for(const id of j.outputs){
+ const output=memState.records.find(r=>r.id===id);if(!output)continue;
+ const detail=el('details');detail.append(el('summary','',output.title+' / '+output.status),el('p','',output.body),memButton('Read aloud',()=>speakLocal(output.body)));
+ if(["Join page","Product listings","Report"].includes(plan.recipe))detail.append(memButton("Preview page",()=>pagePreview(output)));
+ card.append(detail)
+ }
+ if(j.outputs.length)card.append(memButton('Open review',()=>{memPage='Review';renderMemory();const item=$('review-'+j.outputs[0]);if(item?.closest('details'))item.closest('details').open=true;item?.scrollIntoView({block:'center'})}));
+ if(j.changed.length)card.append(el('p','memWarn','Changed sources · '+j.changed.map(i=>'#'+i).join(', ')),memButton('Use current notes',()=>runForm(data,plan)));
+ if(j.status!=='review')card.append(memButton(j.status==='cancelled'?'Requeue':'Cancel run',()=>runAction(j.status==='cancelled'?'retry':'cancel',{id:j.id})));
+ list.append(card)
+ }
+ if(!list.childElementCount)list.append(el('p','','No runs in this room.'))
+ };
+ channel.onchange()
+}
+
+function downloadMemory(name,content,mime='text/plain'){
+ const url=URL.createObjectURL(new Blob([content],{type:mime}));
+ const a=el('a');a.download=name;a.href=url;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)
+}
+function vaultTools(){
+ const details=el('details'),status=el('div'),row=el('div','memRow');
+ details.append(el('summary','','Import, export and recovery'),row,status);memBody.append(details);
+ const pick=el('input');pick.type='file';pick.multiple=true;pick.accept='.txt,.md';pick.hidden=true;
+ const snapshot=el('input');snapshot.type='file';snapshot.accept='.json';snapshot.hidden=true;
+ row.append(memButton('Import notes',()=>pick.click()),memButton('Export Markdown',()=>{
+ const active=memState.notes.filter(n=>!n.replaced_by);
+ downloadMemory(memState.project+'.md',active.map(n=>'# '+n.title+'\n\n'+n.body).join('\n\n'),'text/markdown')
+ }),memButton('Save snapshot',async()=>{
+ try{const snap=await memRequest('snapshot');if(snap)downloadMemory(memState.project+'-'+Date.now()+'.json',JSON.stringify(snap,null,2),'application/json')}catch(e){memAlert.textContent=e.message}
+ }),memButton('Compare snapshot',()=>snapshot.click()),pick,snapshot);
+ pick.onchange=async()=>{
+ try{
+ const files=[];
+ for(const f of pick.files){
+ if(!/\.(txt|md)$/i.test(f.name)||f.size>32000||files.length>=1500)throw Error('Use up to 1500 Markdown or text files, 8000 characters each.');
+ files.push({title:f.name.replace(/\.[^.]+$/,''),body:await f.text()})
+ }
+ status.replaceChildren(el('p','',files.map(f=>f.title).join(' · ')),memButton('Send '+files.length+' to review',async()=>{
+ const ok=await runAction('import',{files});if(ok){memPage='Review';renderMemory();memAlert.textContent=ok.saved.length+' new drafts.'}
+ }))
+ }catch(e){status.textContent=e.message}
+ };
+ snapshot.onchange=async()=>{
+ try{const f=snapshot.files[0];if(!f||f.size>15000000)throw Error('Choose a snapshot under 15 MB');
+ const version=memVersion,raw=await f.text();if(version!==memVersion)return;
+ const diff=await memRequest('compare',{snapshot:JSON.parse(raw)});if(!diff)return;
+ status.replaceChildren(el('p','',diff.new.length+' new notes · '+diff.different.length+' changed or missing'));
+ for(const h of diff.handoffs)status.append(el('h3','',h.title),el('p','',[h.body,h.choices,h.next_step].join('\n')))
+ }catch(e){status.textContent=e.message}
+ }
+}
+function scanTools(){
+ const panel=el('details'),report=el('div');
+ panel.append(el('summary','','Weekly review and archive'),report);memBody.append(panel);
+ panel.ontoggle=async()=>{
+ if(!panel.open)return;
+ try{
+ const data=await memRequest('health');if(!data)return;
+ const notes=new Map(memState.notes.map(n=>[n.id,n]));
+ report.replaceChildren(el('p','',data.active+' notes · '+data.links+' explicit links · '+data.orphans.length+' unlinked'));
+ for(const [label,ids] of [['Unlinked',data.orphans],['Older than a week',data.old],...data.duplicates.map(ids=>['Repeated passage',ids]),...data.ambiguous.map(ids=>['Repeated title',ids])]){
+ if(ids.length)report.append(el('h3','',label),...ids.map(i=>sourceButton(notes.get(i))))
+ }
+ for(const [k,values] of Object.entries(data.conflicts)){
+ const grid=el('div','memGrid');
+ for(const [v,ids] of Object.entries(values)){
+ const card=el('article');card.append(el('p','',v),...ids.map(i=>sourceButton(notes.get(i))));grid.append(card)
+ }
+ report.append(el('h3','memWarn','Check '+k),grid)
+ }
+ for(const [id,link] of data.broken)report.append(el('p','','Check link to '+link),sourceButton(notes.get(id)));
+ for(const n of memState.notes.filter(n=>n.archived))report.append(el('p','',n.title),memButton('Restore note #'+n.id,()=>runAction('unarchive',{id:n.id})))
+ }catch(e){report.textContent=e.message}
+ }
+}
+function archiveButton(n){
+ return memButton('Archive',()=>{
+ const d=$('memDetail'),hits=memState.records.filter(r=>r.sources.some(x=>x.id===n.id));
+ d.replaceChildren(el('h3','',n.title),el('p','',hits.length+' affected records'),...hits.map(r=>el('p','',r.title)),memButton('Keep active',()=>d.close()),memButton('Confirm archive',async()=>{d.close();await runAction('archive',{id:n.id,revision:n.revision})}));d.showModal()
+ })
+}
+
+function openMatchingGame(notes){
+ const d=$('memDetail'),status=el('p'),grid=el('div','memGrid');
+ d.replaceChildren(el('h3','','Match each title to its note'),status,grid,memButton('Close',()=>d.close()));
+ let turns=0,first=null,remaining=notes.length;
+ const deck=notes.flatMap(n=>[[n.id,n.title],[n.id,n.body]]);
+ for(let i=deck.length-1;i>0;i--){
+ const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]
+ }
+ status.textContent=remaining+(remaining===1?' pair left':' pairs left');
+ for(const [id,text] of deck){
+ const b=memButton(text,()=>{
+ if(!first){first={id,b};b.setAttribute('aria-pressed','true');return}
+ first.b.removeAttribute('aria-pressed');
+ if(first.b===b){first=null;return}
+ turns++;
+ if(first.id===id){first.b.disabled=b.disabled=true;remaining--}
+ status.textContent=(remaining?remaining+(remaining===1?' pair left':' pairs left'):'All pairs matched')+' · '+turns+' attempts';first=null;
+ });b.style.whiteSpace='normal';b.style.overflowWrap='anywhere';grid.append(b)
+ }
+ d.showModal()
+}
+function pagePreview(output){
+ const d=$('memDetail'),page=el('section'),heading=el('h2','',output.title);
+ page.style.cssText='padding:2rem;color:#133937;background:#f6f2e9;border-radius:14px;line-height:1.6;font-family:system-ui,sans-serif';
+ page.append(heading);
+ for(const part of output.body.split('\n\n'))page.append(el(part.startsWith('# ')?'h3':'p','',part.replace(/^# /,'')));
+ d.replaceChildren(page,memButton('Close',()=>d.close()),memButton('Export page',()=>downloadMemory('page-'+output.id+'.html','<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relay preview</title>'+page.outerHTML,'text/html')));
+ d.showModal()
+}
+function previewPack(plan){
+ const active=plan.sources;
+ const forbidden=active.some(n=>/\[local-only\]/i.test(n.title+n.body));
+ const button=memButton('Export source pack',()=>{
+ const lines=active.map(n=>'## '+n.title+'\n\n'+n.body+'\n\nNote #'+n.id+' / '+n.revision);
+ const d=$('memDetail'),text=lines.join('\n\n');
+ d.replaceChildren(el('h3','','Manual notebook export'),el('p','',text),memButton('Cancel',()=>d.close()),memButton('Save Markdown',()=>{downloadMemory('sources.md',text,'text/markdown');d.close()}));d.showModal()
+ });
+ button.disabled=forbidden;
+ button.title=forbidden?'Contains a local-only source':'Preview a local file for NotebookLM or another notebook';
+ return button
+}
+
+function memoryRecords(draft){
+ if(draft)rsoPanel('review','RSO conflicts and weekly review');
+ else rsoPanel('resume','Resume with project evidence');
+ if(draft && memState.owner){
+ const label=el('label','','Project memory access for other clients');
+ const select=el('select');
+ for(const [value,text] of [['writer','Writer'],['draft-only','Draft only'],['read-only','Read only']])select.add(new Option(text,value,false,value===memState.access));
+ select.onchange=async()=>{try{if(await memRequest('access',{access:select.value}))await loadMemory()}catch(e){select.value=memState.access;memAlert.textContent=e.message}};
+ label.append(select);memBody.append(label);
+ const settings=el('details');settings.append(el('summary','','Individual agent profiles'));memBody.append(settings);
+ profileSettings(settings).catch(e=>memAlert.textContent=e.message);
+ }
+ const rows=memState.records.filter(r=>r.kind===(draft?'draft':'handoff'));
+ if(memState.owner||memState.access!=='read-only')memBody.append(memButton(draft?'New draft':'New handoff',()=>editMemory(draft?'draft':'handoff')));
+ const history=el('details');history.append(el('summary','','Review history'));
+ if(!rows.length)memBody.append(el('p','',draft?'No drafts in this project.':'No handoffs in this project.'));
+ for(const r of rows){
+ const card=el('article'),task=memState.work.find(t=>t.id===r.task);card.id='review-'+r.id;
+ card.append(el('small','',r.agent+' · '+new Date(r.created*1000).toLocaleString()+' · '+r.status),el('h3','',r.title));
+ if(r.receipt)card.append(el('small','',r.receipt.file+' / '+r.receipt.line+' to '+r.receipt.end+' / '+r.receipt.revision));
+ if(r.replace){const n=r.sources.find(n=>n.id===r.replace);if(n)card.append(el('small','','Previous text'),el('p','',n.body),el('small','','Proposed text'))}
+ card.append(el('p','',r.body));
+ for(const [key,label] of [['choices','Decisions'],['missing','Open questions'],['next_step','Next action']])if(r[key])card.append(el('small','',label),el('p','',r[key]));
+ if(task)card.append(memButton('W-'+task.id+' · '+task.title,()=>openThread(task.id)));
+ if(r.sources.length){const refs=el('div');refs.append(...r.sources.map(sourceButton));card.append(refs)}
+ if(r.changed.length)card.append(el('p','memWarn','Changed sources · '+r.changed.map(i=>'#'+i).join(', ')));
+ const bar=el('div','memRow');
+ if(r.status==='pending'&&Date.now()/1000>=r.expires)card.append(el('p','memWarn','Review expired. Revise the draft to submit again.'));
+ if(draft&&r.status==='pending'&&memState.owner){
+ for(const op of ['approve','reject']){
+ const b=memButton(op==='approve'?'Approve as project note':'Reject',async()=>{
+ try{if(await memRequest(op,{id:r.id,fingerprint:r.fingerprint})){await loadMemory();loadKnowledge()}}catch(e){memAlert.textContent=e.message}
+ });
+ b.disabled=op==='approve'&&(!!r.changed.length||Date.now()/1000>=r.expires);bar.append(b);
+ }}
+ if((!draft||r.changed.length||r.status==='rejected'||r.status==='pending')&&(memState.owner||memState.access!=='read-only'))bar.append(memButton(draft?'Revise draft':'Continue handoff',()=>editMemory(r.kind,r,memState.notes.find(n=>n.id===r.replace&&!n.replaced_by))));
+ if(draft&&r.run&&r.changed.length&&memState.owner)bar.append(memButton('Refresh this draft',async()=>{
+ try{const updated=await memRequest('rebuild',{id:r.id});if(!updated)return;
+ editMemory('draft',{...r,body:updated.body,sources:memState.notes.filter(n=>updated.sources.includes(n.id))});
+ }catch(e){memAlert.textContent=e.message}
+ }));
+ if(draft)bar.append(memButton('Export text',()=>downloadMemory('draft-'+r.id+'.md',r.body,'text/markdown')));
+ card.append(bar);if(draft&&r.status!=='pending')history.append(card);else memBody.append(card);
+ }
+ if(history.childElementCount>1)memBody.append(history);
+}
+function memoryMap(){
+ if(memState.owner)scanTools();
+ const notes=memState.notes.filter(n=>!n.replaced_by), q=el('input'),out=el('div');
+ q.placeholder='Search notes and passages';q.setAttribute('aria-label',q.placeholder);
+ const links=new Map(notes.map(n=>[n.id,new Set()]));
+ const titles=new Map();
+ for(const n of notes){const k=n.title.toLowerCase();titles.set(k,titles.has(k)?null:n.id)}
+ function join(a,b){if(a!==b&&links.has(a)&&links.has(b)){links.get(a).add(b);links.get(b).add(a)}}
+ for(const n of notes)for(const m of n.body.matchAll(/\[\[([^\]]+)\]\]/g))join(n.id,titles.get(m[1].toLowerCase()));
+ for(const r of memState.records)for(const n of r.sources)join(r.result,n.id);
+ const dup=notes.length-new Set(notes.map(n=>n.body.trim().toLowerCase())).size;
+ memBody.append(el('p','',notes.length+' active · '+[...links.values()].filter(x=>!x.size).length+' unlinked · '+dup+' repeated passages'),q,out);
+ function draw(selected){
+ out.replaceChildren();
+ const filtered=notes.filter(n=>(n.title+' '+n.body).toLowerCase().includes(q.value.toLowerCase()));
+ const center=selected||filtered[0];if(!center){out.append(el('p','','No matching notes.'));return}
+ const related=notes.filter(n=>links.get(center.id).has(n.id));
+ const card=el('article');card.append(el('h3','',center.title),el('p','',center.body),sourceButton(center),memButton('Propose revision',()=>editMemory('draft',null,center)));
+ if(memState.owner)card.append(archiveButton(center));
+ if(related.length){
+ const svg=(tag,attrs)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);return e};
+ const graph=svg('svg',{viewBox:'0 0 560 300'});
+ const circle=(n,x,y)=>{const g=svg('g',{cursor:'pointer'});g.onclick=()=>draw(n);const label=svg('text',{x,y:y+22,'text-anchor':'middle'});label.textContent=n.title.slice(0,17);g.append(svg('circle',{cx:x,cy:y,r:7,fill:'var(--accent)'}),label);graph.append(g)};
+ related.slice(0,8).forEach((n,i)=>{const a=i*2*Math.PI/Math.min(8,related.length),x=280+185*Math.cos(a),y=142+110*Math.sin(a);graph.append(svg('line',{x1:280,y1:142,x2:x,y2:y,stroke:'var(--dim)'}));circle(n,x,y)});
+ circle(center,280,142);card.append(graph,...related.map(n=>memButton(n.title,()=>draw(n),'memSource')));
+ }
+ out.append(card,...filtered.map(n=>memButton(n.title,()=>draw(n),'memSource')));
+ }
+ q.oninput=()=>draw();draw();
+}
+function evidenceDetail(receipt,sources=[]){
+ const detail=el('details');detail.append(el('summary','','Evidence receipt'));
+ for(const source of sources){
+ const location=source.current_line_start?source.current_path+' · '+source.current_line_start+' to '+source.current_line_end:source.relative_path;
+ detail.append(el('p','',location+' · '+source.status.replaceAll('_',' ')));
+ }
+ for(const claim of receipt.claims||[]){
+ detail.append(el('p','','Claim '+claim.id+' · '+claim.trust_state));
+ for(const v of claim.validations)detail.append(el('p','',[v.validator,v.result,v.observed_at].filter(Boolean).join(' · ')));
+ }
+ for(const [label,value] of [['Receipt',receipt.receipt_id],['Packet',receipt.packet],['Passage',receipt.span_id],['Passage SHA-256',receipt.passage_hash],['File SHA-256',receipt.revision]]){
+ if(value){const field=el('small','',label+' · '+value);field.style.display='block';field.style.overflowWrap='anywhere';detail.append(field)}
+ }
+ return detail
+}
+function folderPicker(host,onChange){
+ const select=el('select');
+ select.setAttribute('aria-label','Project folder');
+ for(const folder of memState.folders)select.add(new Option(folder,folder,false,folder===memState.folder_path));
+ if(memState.folders.length>1)host.append(select);
+ else host.append(el('small','',memState.folder_path));
+ select.onchange=()=>{memState.folder_path=select.value;memFolders.set(memState.project,select.value);onChange()};
+ return select
+}
+function decisionLine(d,options=[]){
+ const option=options.find(o=>o.id===d.choice)||d.sources?.find(o=>o.id===d.choice);
+ const label=option?(option.value||option.path+' · '+option.line):d.choice==='both'?'Keep both':'Deferred';
+ return el('p','',[label,d.scope,d.reason,d.agent,new Date(d.time).toLocaleString()].filter(Boolean).join(' · '))
+}
+function conflictCard(c,folder,load){
+ const card=el('article');
+ card.append(el('h3','',(c.possible?'Possible conflict · ':'')+c.key),
+ el('small','',[c.folder,...Object.entries(c.context).map(([k,v])=>k+' '+v)].join(' · ')));
+ const choices=el('div','memRow'),select=el('select');
+ select.setAttribute('aria-label','Resolution');
+ select.add(new Option('Choose a resolution',''));
+ for(const o of c.options){
+ const item=el('article');item.style.flex='1 1 220px';
+ item.append(el('h3','',o.value),el('p','',o.path+' · line '+o.line),
+ el('small','',new Date(o.modified*1000).toLocaleDateString()+' · '+o.references.length+' citations'),
+ evidenceDetail(o));choices.append(item);
+ select.add(new Option(o.value+' · '+o.path+' · '+o.line,o.id));
+ }
+ select.add(new Option('Keep both for different uses','both'));select.add(new Option('Defer','defer'));
+ card.append(choices);if(c.decision)card.append(decisionLine(c.decision,c.options));
+ const form=el('details'),scope=el('input'),reason=el('input'),status=el('p','memWarn');
+ for(const [n,label] of [[scope,'Applies to (client or dates)'],[reason,'Reason']]){
+ n.placeholder=label;n.setAttribute('aria-label',label);n.maxLength=256
+ }
+ const save=memButton('Save decision',async()=>{
+ if(!select.value||!reason.value.trim()||select.value==='both'&&!scope.value.trim()){
+ status.textContent='Choose a resolution and give a reason. To keep both, specify when each applies.';return}
+ save.disabled=true;
+ try{
+ if(await memRequest('rso-resolve',{folder,conflict_id:c.id,choice:select.value,scope:scope.value,reason:reason.value}))await load()
+ }catch(e){status.textContent=e.message+' Refresh the review if either source changed.'}finally{save.disabled=false}
+ });
+ form.append(el('summary','',c.decision?'Revise decision':'Resolve conflict'),select,scope,reason,save,status);
+ card.append(form);return card
+}
+function rsoPanel(op,label){
+ if(!memState.owner||!memState.maintenance||!memState.folders.length)return;
+ const box=el('details'),out=el('div'),bar=el('div','memRow');
+ box.append(el('summary','',label),bar,out);memBody.append(box);
+ let count=0;
+ const picker=folderPicker(bar,load);
+ bar.append(memButton('Reload '+label.toLowerCase(),load));
+ box.ontoggle=()=>{if(box.open&&!count)load()};
+ async function load(){
+ if(!box.isConnected)return;
+ const folder=picker.value,version=++count;
+ out.textContent='Checking evidence…';
+ try{
+ const data=await memRequest('rso-'+op,{folder});
+ if(!data||version!==count||!box.isConnected)return;
+ out.replaceChildren();
+ if(data.reset)out.append(el('p','memWarn','History changed. Reviewing all available events.'));
+ if(op==='review'){
+ out.append(el('p','',data.unresolved.length+(data.unresolved.length===1?' open conflict':' open conflicts')));
+ for(const c of data.conflicts)out.append(conflictCard(c,folder,load));
+ const suggestions=el('details');suggestions.append(el('summary','','Weekly suggestions ('+data.suggestions.length+')'));
+ for(const s of data.suggestions)suggestions.append(el('p','',[s.kind,s.path,s.detail].join(' · ')));
+ out.append(suggestions)
+ }
+ if(data.decisions?.length){
+ const history=el('details');history.append(el('summary','','Decisions ('+data.decisions.length+')'));
+ for(const d of data.decisions)history.append(decisionLine(d));out.append(history)
+ }
+ if(op==='resume'){
+ out.append(el('p','',data.evidence.length+' current passages · '+data.changed.length+' changed · '+data.unresolved.length+(data.unresolved.length===1?' open conflict':' open conflicts')));
+ for(const span of data.evidence){
+ const card=el('article');card.append(el('small','',span.current.current_path+' · '+span.current.current_line_start),el('p','',span.text),evidenceDetail({...span,revision:span.source_hash}));out.append(card)
+ }
+ for(const changed of data.changed)out.append(el('p','memWarn',changed.relative_path+' · '+changed.status));
+ for(const c of data.conflicts.filter(c=>data.unresolved.includes(c.id)))out.append(el('p','memWarn',c.key+' · '+c.options.map(o=>o.value).join(' / ')));
+ }
+ if(op!=='review'){
+ const log=el('details');log.open=op==='changes';log.append(el('summary','','File changes ('+data.changes.length+')'));
+ for(const change of data.changes){
+ const entry=el('details');entry.append(el('summary','',[change.reason,change.previous_path,change.path].filter(Boolean).join(' · ')));
+ entry.append(el('p','',[change.time,change.old_revision,change.new_revision].filter(Boolean).join('\n')));entry.style.overflowWrap='anywhere';log.append(entry)
+ }
+ out.append(log)
+ }
+ if(op==='changes'){
+ const impact=await memRequest('verify');
+ if(!impact||version!==count||!box.isConnected)return;
+ const affected=impact.results.filter(r=>r.affected);
+ out.append(el('p','',affected.length+' affected outputs across this project'));
+ for(const r of affected)out.append(el('p','memWarn',['#'+r.id,r.title,r.task?'W-'+r.task:'',r.room,r.run?'Run '+r.run:'',r.status].filter(Boolean).join(' · ')));
+ if(data.changes.length)out.append(memButton('Mark changes reviewed',async()=>{
+ try{if(await memRequest('rso-ack',{folder,cursor:data.cursor}))await load()}catch(e){out.textContent=e.message}
+ }))
+ }
+ }catch(e){if(version===count)out.textContent=e.message}
+ }
+}
+function refreshSettings(picker){
+ const box=el('details'),message=el('p'),bar=el('div','memRow');
+ box.append(el('summary','','Automatic refresh'),message,bar);
+ const load=async()=>{
+ const folder=picker.value;
+ try{
+ const status=await memRequest('rso-status',{folder});
+ if(!status||picker.value!==folder||!box.isConnected)return;
+ const enabled=!!status.enabled;
+ message.textContent=[enabled?'On · every 5 minutes':'Off',status.success?'Last updated '+new Date(status.success*1000).toLocaleString():'',status.error||status.attempted>status.success&&'Checking…'].filter(Boolean).join(' · ');
+ const change=async()=>{
+ try{if(await memRequest('rso-watch',{folder,enabled:!enabled}))await load()}catch(e){message.textContent=e.message}
+ };
+ bar.replaceChildren(memButton(enabled?'Stop updates':'Enable updates',()=>{
+ if(enabled){change();return}
+ const dialog=$('memDetail');
+ dialog.replaceChildren(el('h3','','Index this folder every 5 minutes while Relay is running?'),el('p','',folder),
+ memButton('Cancel',()=>dialog.close()),memButton('Enable for this folder',()=>{dialog.close();change()}));dialog.showModal()
+ }),memButton('Check status',load))
+ }catch(e){message.textContent=e.message}
+ };
+ box.ontoggle=()=>{if(box.open)load()};return box
+}
+function memoryEvidence(){
+ const q=el('input'),out=el('div');q.placeholder='Search indexed project files';q.setAttribute('aria-label',q.placeholder);
+ if(!memState.rso||!memState.folder||!memState.owner){
+ memBody.append(el('p','',!memState.rso?'RSO is optional and requires a local version with isolated evidence and receipts.':!memState.folder?'No project folder linked.':'Evidence is available in the local owner window.'));return}
+ const picker=folderPicker(memBody,renderMemory);
+ const verify=memButton('Recheck citations',async()=>{
+ try{const result=await memRequest('verify');if(!result)return;
+ out.replaceChildren(el('p','',result.results.length+(result.results.length===1?' saved citation':' saved citations')));
+ for(const r of result.results){
+ const label=r.affected?'Needs review ('+r.status.replaceAll('_',' ')+')':r.current?'Current':'Passage intact, file revision changed';
+ const card=el('article',r.current?'':'memWarn');
+ card.append(el('h3','','#'+r.id+' '+r.title),el('p','',label));
+ if(r.receipt.file)card.append(el('p','',r.receipt.file+' · '+r.receipt.line+' to '+r.receipt.end));
+ if(r.dependencies.length)card.append(el('p','','Depends on '+r.dependencies.map(id=>'#'+id).join(', ')));
+ if(r.receipt.receipt_id)card.append(evidenceDetail(r.receipt,r.sources));
+ out.append(card)}
+ }catch(e){out.textContent=e.message}
+ });
+ const search=memButton('Search RSO',async()=>{
+ search.disabled=true;out.replaceChildren(el('p','','Checking revisions…'));
+ try{
+ const data=await memRequest('evidence',{folder:picker.value,query:q.value});if(!data||!out.isConnected)return;
+ out.replaceChildren(el('p','',data.hits.length+' current passages'));
+ if(data.incomplete)out.append(el('p','memWarn','Some passages were omitted. Update the index or narrow the search.'));
+ for(const hit of data.hits){
+ const a=el('article');a.append(el('h3','',hit.file+' · '+hit.line+' to '+hit.end),el('p','',hit.text),el('small','',hit.revision),memButton('Prepare cited draft',()=>{
+    editMemory('draft');
+    const form=$('memEdit');
+    form.dataset.receipt=hit.receipt;
+    form.querySelector('input').value=hit.file.slice(0,160);
+    form.querySelector('textarea').value=hit.text+'\n\nSource: '+hit.file+' lines '+hit.line+' to '+hit.end+'\nSHA-256 '+hit.revision+'\nRSO '+data.packet;
+ }));
+ a.append(evidenceDetail({...hit,packet:data.packet}));out.append(a)}
+ }catch(e){out.textContent=e.message}finally{search.disabled=false}
+ });q.onkeydown=e=>{if(e.key==='Enter')search.click()};const refresh=memButton('Update index',()=>{
+ const dialog=$('memDetail');
+ dialog.replaceChildren(el('h3','','Update the local RSO index?'),el('p','',memState.folder_path),
+ memButton('Cancel',()=>dialog.close()),memButton('Index this folder',async()=>{
+ dialog.close();refresh.disabled=true;out.textContent='Indexing…';
+ try{const result=await memRequest('refresh-index',{folder:memState.folder_path});if(result)out.textContent=result.changed?'Index updated.':'Index is current.'}
+ catch(e){out.textContent=e.message}finally{refresh.disabled=false}
+ }));dialog.showModal()
+ });memBody.append(q,search,verify,refresh);if(memState.maintenance)memBody.append(refreshSettings(picker));memBody.append(out);
+}
+function renderMemory(){
+ if(!memState)return;
+ memBody.replaceChildren();memAlert.textContent='';$('knowledgePanel').hidden=memPage!=='Notes';
+ $('memTabs').replaceChildren(...['Handoffs','Notes','Map',...(memState.owner?['Runs']:[]),'Review','Evidence'].map(k=>{
+ const count=k==='Review'?memState.records.filter(r=>r.status==='pending').length:0;
+ const b=memButton(k+(count?' ('+count+')':''),()=>{memPage=k;renderMemory()});b.setAttribute('aria-pressed',String(memPage===k));return b;
+ }));
+ $('knowledgeComposer').hidden=!memState.owner&&memState.access==='read-only';
+ $('knowledgePublish').textContent=!memState.owner&&memState.access==='draft-only'?'Submit for review':'Publish note';
+ if(memPage==='Notes'){if(memState.owner)vaultTools();loadKnowledge()}
+ else if(memPage==='Map')memoryMap();
+ else if(memPage==='Runs')showRuns().catch(e=>memAlert.textContent=e.message);
+ else if(memPage==='Evidence')memoryEvidence();
+ else memoryRecords(memPage==='Review');
+}
+$('viewMemory').onclick=()=>{closeThread();showView('memory')};
+$('memReload').onclick=()=>loadMemory();
+
+
 syncHubPrefs(true);
 refreshStates();
 setInterval(() => { refreshStates(); syncHubPrefs(false); renderPinned(); }, 10000);
